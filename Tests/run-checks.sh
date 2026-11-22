@@ -4177,8 +4177,8 @@ for n in ("07-bookmarks.js", "21-android-tv.js", "12-service-worker-offline.js")
 ss, se = block(js["07-bookmarks.js"], r"^function startVideoDownload\(vid, streamUrl, stream\) \{$", "startVideoDownload")
 live = [l for l in js["07-bookmarks.js"][ss + 1:se] if l.strip()]
 if live[:2] != [
-        "  if (isDobbyWrapper() && !getPiEnabled() && isPiOriginUrl(streamUrl)) { showToast('This video was on "
-        "the Dobby Pi, which is no longer used.', true); return; }",
+        "  if (isDobbyWrapper() && !getPiEnabled() && isPiOriginUrl(streamUrl)) { showToast(t('dl.videoPiGone'), true); "
+        "return; }",  # the page's interface language since the toast i18n
         "  if (dobbyTvNative.startDownload(vid, streamUrl, stream)) return;"]:
     fail("startVideoDownload must open with the Pi gate, before the native and service worker posts: %r" % live[:2])
 ns, ne = block(js["21-android-tv.js"], r"^  function startDownload\(vid, streamUrl, stream\) \{$", "startDownload (page)")
