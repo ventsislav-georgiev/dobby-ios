@@ -3764,7 +3764,7 @@ start = text.index("\nasync function playStreamUrl(url, here) {\n") + 1
 end = text.find("\n}\n", start)
 body = text[start:end].split("\n")
 GUARD = ["  if (isOfflineVideoUrl(url) && isDobbyWrapper() && !getPiEnabled()) {",
-         "    showToast('This offline copy was saved from the Dobby Pi, which is no longer used.', true);",
+         "    showToast(t('dl.offlinePiGone'), true);",  # the page's interface language since the toast i18n
          "    return;",
          "  }"]
 at = [i for i in range(len(body)) if body[i:i + len(GUARD)] == GUARD]
@@ -4042,8 +4042,8 @@ with open(os.path.join(pub, "js", "12-service-worker-offline.js"), encoding="utf
     off = strip_js(f.read()).split("\n")
 ts, te = block(off, r"^function toggleNativeBookDownload\(\) \{$", "toggleNativeBookDownload")
 live = [l for l in off[ts + 1:te] if l.strip()]
-gate = ("  if (!getPiEnabled()) { if (typeof showToast === 'function') showToast('Books came from the Dobby Pi, "
-        "which is no longer used.', true); updateDownloadButton(); return; }")
+gate = ("  if (!getPiEnabled()) { if (typeof showToast === 'function') showToast(t('dl.piGone'), true); "
+        "updateDownloadButton(); return; }")  # the page's interface language since the toast i18n
 flight = "  if (entry && entry.status === 'downloading') return;   "
 post = [i for i, l in enumerate(live) if "b.downloadNativeBook(" in l]
 if live.count(gate) != 1 or live.count(flight) != 1 or live.index(gate) != live.index(flight) + 1 \
