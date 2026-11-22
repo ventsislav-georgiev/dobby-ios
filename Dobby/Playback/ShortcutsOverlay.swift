@@ -39,8 +39,8 @@ extension PlayerView {
             if controls.shortcutsOpen {
                 let tint = controls.tint
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Player shortcuts").font(.system(size: 22, weight: .bold)).foregroundStyle(tint.accent)
-                    ForEach(PlayerControls.shortcutLines, id: \.self) { Text($0) }
+                    Text(L("Player shortcuts")).font(.system(size: 22, weight: .bold)).foregroundStyle(tint.accent)
+                    ForEach(PlayerControls.shortcutLines, id: \.self) { Text(PlayerLanguage.bundle.localizedString(forKey: $0, value: $0, table: nil)) }
                     .font(.system(size: 16)).foregroundStyle(tint.text)
                 }
                 .padding(30)

@@ -3,6 +3,9 @@ cd "$(dirname "$0")/.."
 # The Python blocks import Tests/swift_strip.py; keep them from writing Tests/__pycache__.
 export PYTHONDONTWRITEBYTECODE=1
 
+# #667: every player string has en and bg, and every L("...") key is in the catalog.
+python3 -I Tests/xcstrings_check.py
+
 OUT="$(mktemp -d)/api-scheme-check"
 xcrun swiftc -o "$OUT" \
   Dobby/AppConfig.swift Dobby/ServerAddresses.swift Dobby/Web/ApiSchemeHandler.swift Tests/ApiSchemeHandlerCheck.swift

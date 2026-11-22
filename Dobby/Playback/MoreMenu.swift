@@ -33,8 +33,8 @@ extension PlayerControls {
         case .speed:
             let r = playback?.player.playbackRate ?? 1
             return "Speed: " + (abs(r - 1) < 0.01 ? "Normal" : "\(trimRate(r))×")
-        case .info: return "Info: " + (showInfo ? "On" : "Off")
-        case .pauseOnOk: return "Pause on OK: " + (more.pauseOnOk ? "On" : "Off")
+        case .info: return L("Info: \(showInfo ? L("On") : L("Off"))")
+        case .pauseOnOk: return L("Pause on OK: \(more.pauseOnOk ? L("On") : L("Off"))")
         }
     }
 

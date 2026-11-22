@@ -19,6 +19,7 @@ struct PlayNativePayload: Decodable {
 
     // OSD (#466, Android parity). All optional: an older page sends none of them.
     let skin: String?               // "appletv" or anything else (Simple); see OsdTint.forSkin
+    let uiLanguage: String?         // the page's interface language, "en" or "bg"; see PlayerLanguage
     let description: String?        // pause info card plot
     let subtitle: String?           // pause info card meta line, "S1 · E5 · 2024 · ★ 8.4"
     let thumb: String?              // pause info card still (absolute URL), else poster

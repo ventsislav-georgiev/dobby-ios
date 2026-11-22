@@ -160,7 +160,7 @@ extension PlayerControls {
             OSDItem(id: "reset", label: "Reset to default", selected: false,
                     action: { [weak self] in self?.adjustAspect(.reset, 1) }),
         ]
-        return OSDSheetContent(title: "Aspect (◀/▶ to adjust)", rows: rows)
+        return OSDSheetContent(title: L("Aspect (◀/▶ to adjust)"), rows: rows)
     }
 
     /// Return on an arrow row closes the sheet with the value shown (Android okRunsRowAction);

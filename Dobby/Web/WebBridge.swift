@@ -142,6 +142,7 @@ extension WebBridge: WKScriptMessageHandler {
                 NSLog("%@", "Dobby: playNative bad payload: \(String(describing: payload))")
                 return
             }
+            PlayerLanguage.set(req.uiLanguage)
             playback.play(req)
         case "attachSubtitle":
             if let json = payload as? String { playback.attachSubtitle(json) }

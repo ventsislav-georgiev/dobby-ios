@@ -8,14 +8,14 @@ extension PlayerControls {
     func audioSheetContent() -> OSDSheetContent {
         let tracks = playback?.player.playerLayer?.player.tracks(mediaType: .audio) ?? []
         if tracks.isEmpty {
-            return OSDSheetContent(title: "Audio", rows: [OSDItem(id: "none", label: "No audio tracks available", selected: false, enabled: false, action: {})])
+            return OSDSheetContent(title: L("Audio"), rows: [OSDItem(id: "none", label: L("No audio tracks available"), selected: false, enabled: false, action: {})])
         }
         let p = playback
-        return OSDSheetContent(title: "Audio", rows: tracks.enumerated().map { idx, t in
+        return OSDSheetContent(title: L("Audio"), rows: tracks.enumerated().map { idx, t in
             let label = Self.audioLabel(t, index: idx)
             return OSDItem(id: "a\(idx)", label: label, selected: t.isEnabled, action: { [weak self] in
                 p?.player.playerLayer?.player.select(track: t)
-                self?.flash("Audio: \(label)")
+                self?.flash(L("Audio: \(label)"))
                 self?.closeSheet()
             })
         })

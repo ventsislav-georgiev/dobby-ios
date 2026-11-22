@@ -49,7 +49,7 @@ extension PlayerControls {
                                     key: SubtitleSortKey(lang: lang, sdh: SubtitleOrdering.isSdh(info.name), rank: 0),
                                     selected: sel, pick: { [weak self] in
                 model.selectedSubtitleInfo = info
-                self?.flash("Subtitles: \(label)")
+                self?.flash(L("Subtitles: \(label)"))
             }))
         }
         for entry in p.subtitleCatalog where !p.attachedCatalogIds.contains(entry.id) {
@@ -105,16 +105,16 @@ extension PlayerControls {
     }
 
     func subtitleSheetContent() -> OSDSheetContent {
-        guard let p = playback else { return OSDSheetContent(title: "Subtitles", rows: []) }
+        guard let p = playback else { return OSDSheetContent(title: L("Subtitles"), rows: []) }
         let priority = subtitlePriority
         let tabs = SubtitleOrdering.tabs(priority: priority)
         let tab = min(max(subtitleSheet.tab, 0), tabs.count - 1)
         let all = subtitleRows(p, priority: priority)
         let ordered = SubtitleOrdering.order(all.map(\.key), priority: priority)
         let model = p.player.subtitleModel
-        var items = [OSDItem(id: "off", label: "Off", selected: model.selectedSubtitleInfo == nil) { [weak self] in
+        var items = [OSDItem(id: "off", label: L("Off"), selected: model.selectedSubtitleInfo == nil) { [weak self] in
             model.selectedSubtitleInfo = nil
-            self?.flash("Subtitles off")
+            self?.flash(L("Subtitles off"))
         }]
         var shown = 0
         for (n, i) in ordered.enumerated()
@@ -128,10 +128,10 @@ extension PlayerControls {
                 ? "Nothing in \(SubtitleOrdering.tabTitle(tabs[tab])) — ◀/▶ for other tabs"
                 : "No subtitle tracks available yet"
             items.append(OSDItem(id: "empty", label: label, selected: false) { [weak self] in
-                self?.flash("Subtitles still loading")
+                self?.flash(L("Subtitles still loading"))
             })
         }
-        return OSDSheetContent(title: "Subtitles (\(shown), ◀/▶ language)", rows: items,
+        return OSDSheetContent(title: L("Subtitles (\(shown), ◀/▶ language)"), rows: items,
                                tabs: tabs.map(SubtitleOrdering.tabTitle), activeTab: tab,
                                selectTab: { [weak self] i in
             // A different list: the old row index means nothing (Android cycleSubtitleTab).

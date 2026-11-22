@@ -20,7 +20,7 @@ extension PlayerControls {
         more.cancelPausedByOk()   // #474: the user chose the play state (Android togglePlay :7200)
         let pausing = isPlaying
         playback?.togglePlayPause()
-        flash(pausing ? "Paused" : "Playing")
+        flash(pausing ? L("Paused") : L("Playing"))
         // Pausing shows the bar (pre-#466). A resume leaves it to syncState, which KSPlayer
         // calls synchronously from play(): it hides a bar that was up (Android
         // updatePlayPauseUi) or re-arms the 5 s hide; a forceShow here would undo that.
@@ -48,7 +48,7 @@ extension PlayerControls {
     /// duration, 40 % on the next press inside 900 ms (owner ruling D1).
     func jumpKey(_ direction: Int) {
         guard let pos = position else { return }
-        guard pos.duration > 0 else { flash("Duration unknown"); return }
+        guard pos.duration > 0 else { flash(L("Duration unknown")); return }
         let r = transport.jumpBurst.press(direction, unit: pos.duration * 0.2, now: ProcessInfo.processInfo.systemUptime,
                                           live: pos.live, duration: pos.duration)
         playback?.seek(to: r.target)
@@ -74,7 +74,7 @@ extension PlayerControls {
     func bookmark() {
         guard playback?.request?.allowBookmarks == true else { return }
         playback?.requestBookmark()
-        flash("Bookmark @ \(Self.clock(position?.live ?? 0))")
+        flash(L("Bookmark @ \(Self.clock(position?.live ?? 0))"))
     }
 
     /// Android formatPosition: m:ss, or h:mm:ss from an hour.

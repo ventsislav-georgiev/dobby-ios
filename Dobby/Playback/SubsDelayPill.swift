@@ -104,7 +104,7 @@ extension PlayerView {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
                                 pillButton("◀") { controls.subsDelayStep(-1) }
-                                Text("Subs delay  \(m.label)").monospacedDigit()
+                                Text(L("Subs delay  \(m.label)")).monospacedDigit()
                                 pillButton("▶") { controls.subsDelayStep(1) }
                             }
                             HStack(spacing: 6) {
@@ -115,7 +115,7 @@ extension PlayerView {
                         }
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(.white)
-                        Text("⟳ Reset (OK)")
+                        Text(L("⟳ Reset (OK)"))
                             .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(Color(argb: 0xFFF1C40F))
                             .padding(.horizontal, 7).padding(.vertical, 3)

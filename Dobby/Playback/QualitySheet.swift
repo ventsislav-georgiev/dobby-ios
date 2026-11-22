@@ -9,9 +9,9 @@ extension PlayerControls {
         let options = playback?.qualityOptions ?? []
         guard let p = playback, !options.isEmpty else {
             // Unreachable from the bar and q (both gated on options); Android's empty row.
-            return OSDSheetContent(title: "Quality", rows: [OSDItem(id: "none", label: "No quality options available", selected: false, enabled: false, action: {})])
+            return OSDSheetContent(title: L("Quality"), rows: [OSDItem(id: "none", label: L("No quality options available"), selected: false, enabled: false, action: {})])
         }
-        return OSDSheetContent(title: "Quality", rows: options.enumerated().map { idx, opt in
+        return OSDSheetContent(title: L("Quality"), rows: options.enumerated().map { idx, opt in
             let label = opt.label ?? "Quality \(idx + 1)"
             return OSDItem(
                 id: "q\(idx)",
@@ -19,7 +19,7 @@ extension PlayerControls {
                 selected: opt.videoUrl != nil && opt.videoUrl == p.currentVideoUrl,
                 action: { [weak self] in
                     p.selectQuality(opt)
-                    self?.flash("Quality: \(label)")
+                    self?.flash(L("Quality: \(label)"))
                     self?.closeSheet()
                 })
         })

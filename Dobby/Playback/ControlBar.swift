@@ -324,15 +324,15 @@ enum BarTile: CaseIterable {
 
     var caption: String {
         switch self {
-        case .play: return "Play / Pause"
-        case .subtitles: return "Subtitles"
-        case .subsDelay: return "Subs delay"
-        case .audio: return "Audio"
-        case .bookmark: return "Bookmark"
-        case .aspect: return "Aspect"
-        case .quality: return "Quality"
-        case .style: return "Style"
-        case .more: return "More"
+        case .play: return L("Play / Pause")
+        case .subtitles: return L("Subtitles")
+        case .subsDelay: return L("Subs delay")
+        case .audio: return L("Audio")
+        case .bookmark: return L("Bookmark")
+        case .aspect: return L("Aspect")
+        case .quality: return L("Quality")
+        case .style: return L("Style")
+        case .more: return L("More")
         }
     }
 }

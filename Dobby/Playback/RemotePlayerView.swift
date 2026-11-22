@@ -179,6 +179,6 @@ struct RemotePlayerView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Close")
+        .accessibilityLabel(L("Close"))
     }
 }

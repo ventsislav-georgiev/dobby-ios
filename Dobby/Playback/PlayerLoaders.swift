@@ -46,7 +46,7 @@ private struct PreparingScreen: View {
                         // Reverse-repeating 1 -> 0.5 over 950 ms, eased like Android's default.
                         .opacity(0.75 + 0.25 * cos(.pi * t / 0.95))
                 }
-                Text("STARTING NOW")
+                Text(L("STARTING NOW"))
                     .font(.system(size: 13, weight: .bold))
                     .tracking(13 * 0.3)
                     .foregroundStyle(accent)
@@ -101,6 +101,6 @@ struct LaunchCover: View {
             Image("LaunchMark").resizable().frame(width: 120, height: 120)
             TraceLoader(color: OsdTint.appleTV.accent)
         }
-        .accessibilityLabel("Loading")
+        .accessibilityLabel(L("Loading"))
     }
 }
