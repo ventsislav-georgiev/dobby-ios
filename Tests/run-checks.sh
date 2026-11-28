@@ -125,6 +125,10 @@ reads = {
     "REMOTEWIRINGPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "SUBTITLEMODEWIRINGPY": ([SW], ['src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")'], []),
     "BACKGROUNDVIDEOWIRINGPY": ([SW], ['src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")'], []),
+    "SHARELINKPY": ([SW], ['link = strip_swift(open("Shared/YouTubeLink.swift").read(), "YouTubeLink.swift")',
+                           'share = strip_swift(open("DobbyShare/ShareViewController.swift").read(), "ShareViewController.swift")',
+                           'app = strip_swift(open("Dobby/DobbyApp.swift").read(), "DobbyApp.swift")'],
+                    ['proj = open("project.yml").read()', 'with open("Dobby/Info.plist", "rb") as f:']),
 }
 # #196: SHELLIMAGESPY reads the packed copy, so its opener must be live, inside the branch that
 # ran copy-app-shell.sh, and after it; a disabled or hoisted opener still parses as a block.
@@ -4519,7 +4523,7 @@ for m in re.finditer(r"^  (\w+):\n((?:    .*\n|\s*\n)+)", proj[proj.index("\ntar
     body = m.group(2)
     if re.search(r"^    type: (application|app-extension)$", body, re.M) and "iOS" in body.split("\n", 3)[1] + body.split("\n", 3)[2]:
         targets[m.group(1)] = re.search(r"PRODUCT_BUNDLE_IDENTIFIER: (\S+)", body).group(1)
-if sorted(targets) != ["Dobby", "DobbyWidgets"]:
+if sorted(targets) != ["Dobby", "DobbyShare", "DobbyWidgets"]:
     fail("project.yml's signed iOS targets changed to %r; give each a profile in testflight.yml, then update this pin" % sorted(targets))
 pt = re.search(r"\n      PROFILE_TARGETS: (.*)\n", wf)
 if not pt or dict(p.split("=") for p in pt.group(1).split()) != targets:
@@ -4625,3 +4629,44 @@ for h in '' 'https://h.example' 'h.example/x'; do
 done
 [[ 'h.example' =~ ^[A-Za-z0-9.-]+$ ]] || { echo "FAIL: the mac-release.sh host check refuses a bare host (#520)" >&2; exit 1; }
 echo "PASS: mac-release.sh requires a bare DOBBY_PI_HOST and checks the app's WKAppBoundDomains is exactly it (#520)"
+
+# #695 Share to Dobby. YouTubeLinkCheck: every YouTube link form gives its 11-character id and
+# nothing else does; the app URL round-trips only a valid id.
+OUTYT="$(mktemp -d)/youtube-link-check"
+xcrun swiftc -o "$OUTYT" Shared/YouTubeLink.swift Tests/YouTubeLinkCheck.swift
+"$OUTYT"
+# The wiring: the iOS scheme in project.yml is YouTubeLink.scheme and is what Info.plist registers,
+# the extension opens only YouTubeLink.playURL, and the app passes only YouTubeLink.videoId(playURL:)
+# to the page, as a videoId.
+python3 - <<'SHARELINKPY'
+import plistlib, re, sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+
+def fail(msg):
+    sys.stderr.write("FAIL: %s (#695)\n" % msg)
+    sys.exit(1)
+
+proj = open("project.yml").read()
+m = re.findall(r'^        "DOBBY_URL_SCHEME\[sdk=iphone\*\]": (\w+)$', proj, re.M)
+link = strip_swift(open("Shared/YouTubeLink.swift").read(), "YouTubeLink.swift")
+if m != ["dobby"] or 'static let scheme = "dobby"' not in link:
+    fail("project.yml DOBBY_URL_SCHEME[sdk=iphone*] and YouTubeLink.scheme must both be dobby: %r" % m)
+if re.search(r"^        DOBBY_URL_SCHEME:", proj, re.M):
+    fail("DOBBY_URL_SCHEME must stay iOS only; the Mac app registers no scheme")
+with open("Dobby/Info.plist", "rb") as f:
+    types = plistlib.load(f).get("CFBundleURLTypes")
+if types != [{"CFBundleURLName": "eu.illegible.dobbyios.play", "CFBundleURLSchemes": ["$(DOBBY_URL_SCHEME)"]}]:
+    fail("Info.plist must register exactly the $(DOBBY_URL_SCHEME) URL type: %r" % types)
+share = strip_swift(open("DobbyShare/ShareViewController.swift").read(), "ShareViewController.swift")
+if share.count("openContainingApp(") != 2 or "YouTubeLink.playURL(videoId: id), openContainingApp(url)" not in share:
+    fail("the share extension must open only the URL YouTubeLink.playURL builds")
+app = strip_swift(open("Dobby/DobbyApp.swift").read(), "DobbyApp.swift")
+want = ('.onOpenURL { url in\n'
+        '                    guard let id = YouTubeLink.videoId(playURL: url) else { return }\n'
+        '                    VoiceCommandQueue.shared.send(["action": "playVideo", "videoId": id])\n')
+if app.count(".onOpenURL") != 1 or want not in app:
+    fail("DobbyApp must send the page only an id YouTubeLink.videoId(playURL:) accepted")
+print("PASS: the share extension opens only YouTubeLink.playURL, the iOS-only dobby scheme is the one Info.plist "
+      "registers, and the app sends the page only a videoId YouTubeLink.videoId(playURL:) accepted (#695)")
+SHARELINKPY

@@ -41,6 +41,20 @@
 	     Dashboard (which renders Live Activities with no CarPlay entitlement). -->
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<!-- #695: Share to Dobby. The share extension opens dobby://play-youtube?v=<id>; any app can
+	     open it, so the app checks the id again (Shared/YouTubeLink.swift). iOS only: the
+	     scheme is a build setting that is empty in the Mac build (project.yml). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>eu.illegible.dobbyios.play</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>$(DOBBY_URL_SCHEME)</string>
+			</array>
+		</dict>
+	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

@@ -48,6 +48,9 @@ targets:
       # iOS-only: WidgetKit/ActivityKit Live Activities have no macOS counterpart.
       - target: DobbyWidgets
         destinationFilters: [iOS]
+      # #695: Share to Dobby (a YouTube link from the share sheet). iOS only.
+      - target: DobbyShare
+        destinationFilters: [iOS]
       # #464: the DMG's self-update. iOS and iPad stay on TestFlight.
       - package: Sparkle
         product: Sparkle
@@ -87,6 +90,10 @@ targets:
         # scripts/mac-release.sh sets (a target value would override it), and everywhere else
         # they expand empty. A build missing any of the three starts no updater (Updater.swift).
         DOBBY_SPARKLE_ED_KEY: "FDGYa9u6ip6f93IilJhHfof0DgQnggdXx5Ow/LhbBVs="  # Sparkle EdDSA PUBLIC key, not a secret  gitleaks:allow
+        # #695: the app's URL scheme (Info.plist CFBundleURLSchemes), on iOS only: the share
+        # extension is iOS only, and the Mac app registers nothing (the value expands empty).
+        # Shared/YouTubeLink.swift holds the same name; Tests/run-checks.sh pins the two.
+        "DOBBY_URL_SCHEME[sdk=iphone*]": dobby
         SWIFT_VERSION: "5.0"
         ENABLE_USER_SCRIPT_SANDBOXING: NO
     preBuildScripts:
@@ -124,6 +131,24 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: eu.illegible.dobbyios.widgets
         PRODUCT_NAME: DobbyWidgets
         INFOPLIST_FILE: DobbyWidgets/Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Dobby
+        SKIP_INSTALL: YES
+        SWIFT_VERSION: "5.0"
+
+  # #695: Share to Dobby. Takes a YouTube link (or text with one) from the share sheet and opens
+  # the app on dobby://play-youtube?v=<id>. No App Group: the URL carries the id.
+  DobbyShare:
+    type: app-extension
+    supportedDestinations: [iOS]
+    sources:
+      - DobbyShare
+      - path: Shared/YouTubeLink.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: eu.illegible.dobbyios.share
+        PRODUCT_NAME: DobbyShare
+        INFOPLIST_FILE: DobbyShare/Info.plist
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Dobby
         SKIP_INSTALL: YES

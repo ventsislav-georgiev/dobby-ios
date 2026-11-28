@@ -17,6 +17,15 @@ struct DobbyApp: App {
                 .environmentObject(playback)
                 .environmentObject(offline)
                 .ignoresSafeArea()
+                #if os(iOS)
+                // #695: Share to Dobby opens dobby://play-youtube?v=<id>, warm or cold (SwiftUI hands a
+                // cold launch's URL here too, and the queue holds it until the page is ready). Any app
+                // can open the scheme, so the id is checked again; anything else is ignored.
+                .onOpenURL { url in
+                    guard let id = YouTubeLink.videoId(playURL: url) else { return }
+                    VoiceCommandQueue.shared.send(["action": "playVideo", "videoId": id])
+                }
+                #endif
         }
         #if os(macOS)
         // Standard title bar: hiddenTitleBar left no draggable region (the web view

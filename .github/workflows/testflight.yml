@@ -82,7 +82,7 @@ jobs:
       # #515: every target the iOS app embeds that needs its own provisioning profile, as
       # TARGET_NAME=bundle id (project.yml; Tests/run-checks.sh pins the two together).
       # Frameworks (FFmpeg, Python and its modules) are signed with the identity alone.
-      PROFILE_TARGETS: Dobby=eu.illegible.dobbyios DobbyWidgets=eu.illegible.dobbyios.widgets
+      PROFILE_TARGETS: Dobby=eu.illegible.dobbyios DobbyWidgets=eu.illegible.dobbyios.widgets DobbyShare=eu.illegible.dobbyios.share
       KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
       ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
     # Every existing `run:` step below assumed it started in the checkout root;
@@ -311,9 +311,10 @@ jobs:
             'PROVISIONING_PROFILE_SPECIFIER=$(DOBBY_PROFILE_$(TARGET_NAME))' \
             DOBBY_PROFILE_Dobby="$DOBBY_PROFILE_Dobby" \
             DOBBY_PROFILE_DobbyWidgets="$DOBBY_PROFILE_DobbyWidgets" \
+            DOBBY_PROFILE_DobbyShare="$DOBBY_PROFILE_DobbyShare" \
             CURRENT_PROJECT_VERSION="$(date +%Y%m%d%H%M)"
           apps=build/Dobby.xcarchive/Products/Applications
-          for pair in "Dobby.app $DOBBY_PROFILE_Dobby" "Dobby.app/PlugIns/DobbyWidgets.appex $DOBBY_PROFILE_DobbyWidgets"; do
+          for pair in "Dobby.app $DOBBY_PROFILE_Dobby" "Dobby.app/PlugIns/DobbyWidgets.appex $DOBBY_PROFILE_DobbyWidgets" "Dobby.app/PlugIns/DobbyShare.appex $DOBBY_PROFILE_DobbyShare"; do
             bundle="$apps/${pair% *}" want="${pair#* }"
             got=$(security cms -D -i "$bundle/embedded.mobileprovision" | plutil -extract UUID raw -)
             [ "$got" = "$want" ] || { echo "::error::${pair% *} carries profile $got, expected $want (#515)"; exit 1; }
@@ -382,6 +383,7 @@ jobs:
             <key>provisioningProfiles</key><dict>
               <key>eu.illegible.dobbyios</key><string>${DOBBY_PROFILE_Dobby}</string>
               <key>eu.illegible.dobbyios.widgets</key><string>${DOBBY_PROFILE_DobbyWidgets}</string>
+              <key>eu.illegible.dobbyios.share</key><string>${DOBBY_PROFILE_DobbyShare}</string>
             </dict>
             <key>destination</key><string>export</string>
           </dict></plist>
