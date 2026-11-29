@@ -76,7 +76,8 @@ jobs:
   release:
     needs: decide
     if: needs.decide.outputs.build == 'true'
-    runs-on: macos-26
+    # #696: Xcode 27 (iOS 27 SDK); App Store Connect refuses uploads built with an older SDK from April 2027 (ITMS-90725).
+    runs-on: xcode-27
     env:
       TEAM_ID: V5XV3994L8
       # #515: every target the iOS app embeds that needs its own provisioning profile, as
