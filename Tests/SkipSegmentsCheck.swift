@@ -45,8 +45,10 @@ enum SkipSegmentsCheck {
         // No re-skip after the user seeks back in: the button shows instead.
         check(run(&s, segments(), [90]) == [nil], "seeking back into a skipped intro does not skip again")
         check(s.button == .intro && s.buttonTarget(segments()) == 114, "it offers the Skip intro button instead")
-        check(run(&s, segments(), [112.9]) == [nil] && s.button == .intro, "the button stays up to end - 1")
-        _ = run(&s, segments(), [113])
+        s = SkipState()
+        _ = run(&s, segments(introMode: .button), [100])
+        check(run(&s, segments(introMode: .button), [112.9]) == [nil] && s.button == .intro, "the button stays up to end - 1")
+        _ = run(&s, segments(introMode: .button), [113])
         check(s.button == nil, "the button hides at end - 1")
 
         // A seek back into the segment drops a label still showing.
@@ -61,11 +63,59 @@ enum SkipSegmentsCheck {
 
         // Mode button: never seeks, shows the button inside [start, end - 1).
         s = SkipState()
-        check(run(&s, segments(introMode: .button), [84, 100]) == [nil, nil], "mode button never seeks")
+        check(run(&s, segments(introMode: .button), [84, 98]) == [nil, nil], "mode button never seeks")
         check(s.button == .intro && s.skipped == nil, "mode button shows Skip intro")
         s = SkipState()
         _ = run(&s, segments(recapMode: .button), [10])
         check(s.button == .recap, "mode button shows Skip recap")
+
+        // The 15 s window (intro and recap button): playback position from where it entered the
+        // segment, so a pause holds it; leaving and re-entering starts a fresh one.
+        let btn = segments(introMode: .button, recapMode: .button)
+        s = SkipState()
+        _ = run(&s, btn, [84, 98.9])
+        check(s.button == .intro, "the Skip intro button shows inside its 15 s")
+        _ = run(&s, btn, [99])
+        check(s.button == nil, "the Skip intro button hides 15 s after entering")
+        _ = run(&s, btn, [105, 110])
+        check(s.button == nil, "it stays hidden for the rest of the segment")
+        _ = run(&s, btn, [120, 90])
+        check(s.button == .intro, "leaving and re-entering the intro shows it again")
+        _ = run(&s, btn, [105.1])
+        check(s.button == nil, "the fresh window also ends after 15 s")
+        _ = run(&s, btn, [60, 100])
+        check(s.button == .intro, "re-entering later in the segment still gets a full window")
+        s = SkipState()
+        _ = run(&s, btn, [84])
+        _ = run(&s, btn, [90, 90, 90, 90, 90])
+        check(s.button == .intro, "a pause (the same position again) keeps the button")
+        s = SkipState()
+        _ = run(&s, btn, [84, 110])
+        check(s.button == nil, "a seek forward inside the segment past the window keeps it hidden")
+        s = SkipState()
+        _ = run(&s, btn, [0.5])
+        check(s.button == .recap, "the Skip recap button shows on entering")
+        _ = run(&s, btn, [16])
+        check(s.button == nil, "the Skip recap button hides after 15 s")
+        _ = run(&s, btn, [50, 5])
+        check(s.button == .recap, "re-entering the recap shows it again")
+        // Auto's fallback (an unconfident segment) gets the same window.
+        s = SkipState()
+        _ = run(&s, segments(confident: false), [84, 99])
+        check(s.button == nil, "an auto fallback button also hides after 15 s")
+        // A new playback forgets the window.
+        s = SkipState()
+        _ = run(&s, btn, [84, 99])
+        _ = s.tick(ref: "r2", position: 99, duration: 1430, skip: btn)
+        check(s.button == .intro, "a new ref starts a fresh window")
+        // Credits are unaffected: Next episode stays up however long.
+        s = SkipState()
+        _ = run(&s, segments(creditsMode: .button), [1300, 1316, 1400, 1428])
+        check(s.nextShown, "the Next episode button is not windowed")
+
+        // Absent mode reads as button (never auto).
+        check(SkipSegments().introMode == .button && SkipSegments().recapMode == .button
+              && SkipSegments().creditsMode == .button, "the default mode is button")
 
         // Mode off: nothing at all.
         s = SkipState()
@@ -89,7 +139,7 @@ enum SkipSegmentsCheck {
         // A segment from the very start auto-skips whatever the length; a later one keeps the 20 s rule.
         for (start, end, auto) in [(0.0, 90.0, true), (30.0, 120.0, false)] {
             let skip = SkipSegments(intro: Seg(start: start, end: end, confident: true), recap: nil, credits: nil,
-                                    length: 1375.374)
+                                    length: 1375.374, introMode: .auto)
             s = SkipState()
             let a = run(&s, skip, [start + 0.5], duration: 1428.3)
             check(a == (auto ? [.seek(end)] : [nil]), "an intro at \(start) with the length 53 s off auto-skips: \(auto)")
@@ -181,12 +231,16 @@ enum SkipSegmentsCheck {
                                       introMode: .auto, recapMode: .button, creditsMode: .off, hasNext: true),
               "the contract's skip object decodes field for field")
 
+        let noMode = PlayNativePayload.decode(#"{"ref":"a","skip":{"intro":{"start":83,"end":114,"confident":true},"mode":{"recap":"auto"}}}"#)
+        check(noMode?.skip?.introMode == .button && noMode?.skip?.creditsMode == .button, "an absent mode decodes as button")
+        check(noMode?.skip?.recapMode == .auto, "an explicit auto stays auto")
+
         let absent = PlayNativePayload.decode(#"{"ref":"a"}"#)
         check(absent != nil && absent?.skip == nil, "a payload without skip decodes with skip nil")
         check(PlayNativePayload.decode(#"{"ref":"a","skip":null}"#)?.skip == nil, "skip null reads as absent")
 
         let nulls = PlayNativePayload.decode(#"{"ref":"a","skip":{"intro":null,"recap":null,"credits":null,"length":null}}"#)
-        check(nulls?.skip == SkipSegments(), "all-null segments, no mode: nothing, modes auto, hasNext false")
+        check(nulls?.skip == SkipSegments(), "all-null segments, no mode: nothing, modes button, hasNext false")
 
         // A malformed skip never costs the payload.
         for odd in [#""skip":"x""#, #""skip":[1,2]"#, #""skip":{"intro":{"start":"83","end":114},"mode":"auto","hasNext":"yes"}"#,
@@ -194,11 +248,11 @@ enum SkipSegmentsCheck {
             let q = PlayNativePayload.decode(#"{"ref":"a","#  + odd + "}")
             check(q?.ref == "a", "a malformed skip (\(odd)) still decodes the payload")
             check(q?.skip?.intro == nil && q?.skip?.hasNext != true, "a malformed skip (\(odd)) offers nothing")
-            check(q?.skip.map { $0.introMode == .auto } ?? true, "an unknown mode (\(odd)) reads as auto")
+            check(q?.skip.map { $0.introMode == .button } ?? true, "an unknown mode (\(odd)) reads as button")
         }
 
         print("PASS: SkipSegments auto/button/off per segment, confident, the 20 s length tolerance incl. null, "
-              + "once-per-playback auto-skip with the button on seek-back, the 3 s label, credits with hasNext "
+              + "once-per-playback auto-skip with the button on seek-back, the 3 s label, the 15 s button window with re-entry, button as the default mode, credits with hasNext "
               + "false/off/button/auto, the 10 s countdown and its cancel, next on a natural end inside the countdown, an absent skip; PlayNativePayload "
               + "decodes skip, absent, null and malformed (#560)")
     }

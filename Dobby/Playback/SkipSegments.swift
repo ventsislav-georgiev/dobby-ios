@@ -6,7 +6,7 @@ import Foundation
 // position ticks. Same behaviour as the web and Android players.
 
 /// The play payload's `skip`. Decoding never throws: a malformed field reads as absent (a mode
-/// as `auto`), so an odd `skip` can never cost the whole payload, and with it playback.
+/// as `button`), so an odd `skip` can never cost the whole payload, and with it playback.
 struct SkipSegments: Equatable {
     struct Segment: Equatable {
         var start: Double
@@ -23,9 +23,9 @@ struct SkipSegments: Equatable {
     var credits: Segment?
     /// The episode length the times were measured on, when known.
     var length: Double?
-    var introMode = Mode.auto
-    var recapMode = Mode.auto
-    var creditsMode = Mode.auto
+    var introMode = Mode.button
+    var recapMode = Mode.button
+    var creditsMode = Mode.button
     var hasNext = false
 
     /// An auto-skip needs the times measured on this cut: within 20 s of the actual duration,
@@ -69,7 +69,7 @@ extension SkipSegments: Decodable {
         let c = try? decoder.container(keyedBy: Key.self)
         let m = nested(c, "mode")
         func mode(_ k: String) -> Mode {
-            (try? m?.decode(String.self, forKey: Key(k))).flatMap { $0 }.flatMap(Mode.init(rawValue:)) ?? .auto
+            (try? m?.decode(String.self, forKey: Key(k))).flatMap { $0 }.flatMap(Mode.init(rawValue:)) ?? .button
         }
         self.init(intro: segment(c, "intro", needsEnd: true), recap: segment(c, "recap", needsEnd: true),
                   credits: segment(c, "credits", needsEnd: false), length: num(c, "length"),
@@ -90,6 +90,9 @@ struct SkipState: Equatable {
     var autoSkipped: Set<SkipSegments.Kind> = []
     /// The "Skip intro" / "Skip recap" button.
     var button: SkipSegments.Kind?
+    /// Where playback entered the segment it is in now; the button shows only for
+    /// `buttonSeconds` of playback from there. Leaving the segment forgets it.
+    var entered: [SkipSegments.Kind: Double] = [:]
     /// The "Skipped intro" / "Skipped recap" label after an auto-skip.
     var skipped: SkipSegments.Kind?
     /// The auto-skip's seek target, and whether a tick has reported the position there yet.
@@ -103,6 +106,7 @@ struct SkipState: Equatable {
     var countdown: Int?
 
     static let labelSeconds = 3.0
+    static let buttonSeconds = 15.0
     static let countdownSeconds = 10.0
 
     /// One position tick. Returns the seek an auto-skip asks for, or `.next` when the
@@ -115,6 +119,8 @@ struct SkipState: Equatable {
 
         // Intro and recap: inside [start, end - 1).
         button = nil
+        var inside: SkipSegments.Kind?
+        defer { entered = entered.filter { $0.key == inside } }
         for kind in SkipSegments.Kind.allCases {
             guard skip.mode(kind) != .off, let seg = skip.segment(kind), let end = seg.end,
                   position >= seg.start, position < end - 1 else { continue }
@@ -123,7 +129,12 @@ struct SkipState: Equatable {
                 skipped = kind; skipTarget = end; landed = false
                 action = .seek(end)
             } else if landed {
-                button = kind   // not while the auto-skip's seek is still landing
+                // Not while the auto-skip's seek is still landing, and only for the first
+                // buttonSeconds after entering (the times may be off the real intro).
+                inside = kind
+                let from = entered[kind] ?? position
+                entered[kind] = from
+                if position - from < Self.buttonSeconds { button = kind }
             }
             break
         }
