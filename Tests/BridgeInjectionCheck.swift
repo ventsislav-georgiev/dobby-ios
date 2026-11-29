@@ -78,6 +78,7 @@ enum BridgeInjectionCheck {
         let thrown = Thrown()
         ctx.exceptionHandler = { _, e in thrown.all.append(e?.toString() ?? "?") }
         ctx.evaluateScript("var window = this; var navigator = { userAgent: 'check' };"
+            + "var document = { addEventListener: function () {} };"
             + "var console = { log: function () {}, warn: function () {} };"
             + "window.webkit = { messageHandlers: { dobby: { postMessage: function () {} } } };" + pwa)
         ctx.evaluateScript(BridgeInjection.script())

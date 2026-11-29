@@ -7,7 +7,7 @@ import Foundation
 /// the app sits in the background and WebKit often notices only when the app is used again, after
 /// the command was sent. So a command stays here until the page acknowledges it ran (#695).
 /// `deliver` hands it to the page and reports whether the page's handler ran; anything else
-/// keeps the command and waits for the next `ready`. Only the latest command matters, and an
+/// keeps the command and waits for the page's next `commandsReady`. Only the latest command matters, and an
 /// acknowledged one is never handed over again.
 @MainActor
 final class VoiceCommandQueue {
@@ -19,9 +19,9 @@ final class VoiceCommandQueue {
     private var nextId = 0
     /// The pending command's id while its delivery waits for the page's answer: not handed over twice.
     private var inFlight: Int?
-    /// Set on the page's `ready`, dropped when the page goes away or fails to acknowledge.
+    /// Set on the page's `commandsReady` (DOMContentLoaded), dropped when the page goes away or fails to acknowledge.
     private var deliver: Deliver?
-    /// Bumped on every `ready` and `pageGone`: a failed answer from an older page must not drop a newer page's `deliver`.
+    /// Bumped on every `ready(deliver:)` and `pageGone`: a failed answer from an older page must not drop a newer page's `deliver`.
     private var epoch = 0
 
     func send(_ command: [String: Any]) {
@@ -30,14 +30,14 @@ final class VoiceCommandQueue {
         attempt()
     }
 
-    /// The web app reported `ready`: it can run commands now.
+    /// The web app reported `commandsReady` (DOMContentLoaded, its scripts ran): it can run commands now.
     func ready(deliver: @escaping Deliver) {
         self.deliver = deliver
         epoch += 1
         attempt()
     }
 
-    /// The page is going away (shell (re)load, WebContent process gone): hold commands until the next `ready`.
+    /// The page is going away (shell (re)load, WebContent process gone): hold commands until the next `commandsReady`.
     func pageGone() {
         deliver = nil
         epoch += 1
@@ -62,7 +62,7 @@ final class VoiceCommandQueue {
             if ran {
                 self.pending = nil
             } else if self.epoch == sentEpoch {
-                self.deliver = nil   // that page could not run it; the next `ready` flushes it
+                self.deliver = nil   // that page could not run it; the next `commandsReady` flushes it
             } else {
                 self.attempt()       // a new page became ready meanwhile: hand it over there
             }

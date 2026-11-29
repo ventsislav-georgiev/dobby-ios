@@ -4677,7 +4677,7 @@ OUTVC="$(mktemp -d)/voice-command-queue-check"
 xcrun swiftc -o "$OUTVC" Dobby/Intents/VoiceCommand.swift Tests/VoiceCommandQueueCheck.swift
 "$OUTVC"
 # The WebKit glue cannot run here (WebBridge needs the whole app), so it is pinned: the page's
-# answer reaches the queue, ready goes through VoiceCommandQueue.ready, and every shell load and
+# answer reaches the queue, commandsReady (DOMContentLoaded) goes through VoiceCommandQueue.ready, and every shell load and
 # the termination handler call pageGone before anything else can hand a command to the page.
 python3 - <<'VOICEACKPY'
 import sys
@@ -4699,11 +4699,25 @@ if bridge.count("VoiceCommandQueue.js(") != 1 or push not in bridge:
     fail("pushVoiceCommand must acknowledge only error == nil and a true answer from VoiceCommandQueue.js")
 if "else { ack(false); return }" not in bridge:
     fail("pushVoiceCommand must answer false when it cannot evaluate")
-ready = ('            VoiceCommandQueue.shared.ready { [weak self] command, ack in\n'
+ready = ('            guard mainFrame else { return }\n'
+         '            VoiceCommandQueue.shared.ready { [weak self] command, ack in\n'
          '                guard let self else { return ack(false) }\n'
          '                self.pushVoiceCommand(command, ack: ack)\n')
-if bridge.count("VoiceCommandQueue.shared.ready") != 1 or ready not in bridge or bridge.index('case "ready":') > bridge.index(ready):
-    fail("the page's ready must hand pushVoiceCommand to VoiceCommandQueue.ready with its ack")
+cr = bridge.index('case "commandsReady":') if 'case "commandsReady":' in bridge else -1
+if cr < 0:
+    fail('WebBridge.dispatch has no case "commandsReady"')
+rd = bridge.index('case "ready":')
+nxt = bridge.index('        case "', cr + 10)
+if bridge.count("VoiceCommandQueue.shared.ready") != 1 or not (cr < bridge.find(ready) < nxt):
+    fail('the page\'s commandsReady (main frame only) must hand pushVoiceCommand to VoiceCommandQueue.ready with its ack')
+if "VoiceCommandQueue.shared.ready" in bridge[rd:bridge.index('        case "', rd + 10)]:
+    fail('case "ready" fires at document start, before the page defines its voice handler; it must not call VoiceCommandQueue.ready')
+binj = strip_swift(open("Dobby/Web/BridgeInjection.swift").read(), "BridgeInjection.swift")
+post_ready = binj.index("post('ready',")
+fn = "var onCommandsReady = function () { post('commandsReady', {}); };"
+cmd = "document.addEventListener('DOMContentLoaded', onCommandsReady, { once: true });"
+if binj.count("post('commandsReady'") != 1 or binj.count(fn) != 1 or binj.count(cmd) != 1 or not post_ready < binj.index(fn) < binj.index(cmd):
+    fail("the injected script must post commandsReady once, on DOMContentLoaded, after its ready post")
 if "        navigation.pageGone = { VoiceCommandQueue.shared.pageGone() }\n" not in bridge:
     fail("WebBridge.attach must wire ShellNavigation.pageGone to VoiceCommandQueue.pageGone")
 gone = "        MainActor.assumeIsolated { pageGone?() }"
@@ -4716,6 +4730,6 @@ if not nav.index("guard let html = BundledShell.indexHTML(") < nav.index(gone) <
     fail("ShellNavigation.load must call pageGone right before the simulated load")
 if "    private var deliver: Deliver?\n" not in queue or queue.count("var deliver") != 1 or "func flush" in queue:
     fail("VoiceCommandQueue must not expose a settable deliver or an unacknowledged flush")
-print("PASS: WebBridge acknowledges voice commands only on the page's true answer, ready goes through "
+print("PASS: WebBridge acknowledges voice commands only on the page's true answer, commandsReady (DOMContentLoaded) goes through "
       "VoiceCommandQueue.ready, and every shell load and WebContent death call pageGone first (#695)")
 VOICEACKPY

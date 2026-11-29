@@ -32,9 +32,10 @@ final class WebBridge: NSObject {
                 }
             }
         }
-        // `deliver` is wired on `ready`, not here: a command handed over while the
-        // page is still loading has nothing to run it and would vanish. Every shell (re)load
-        // and a dead WebContent process take it away again until the new page's `ready` (#695).
+        // `deliver` is wired on the page's `commandsReady` (DOMContentLoaded), not here: a command
+        // handed over while the page is still loading has nothing to run it and would vanish.
+        // Every shell (re)load and a dead WebContent process take it away again until the new
+        // page's `commandsReady` (#695).
         VoiceCommandQueue.shared.pageGone()
         navigation.pageGone = { VoiceCommandQueue.shared.pageGone() }
         offline.activate()   // create bg session + reclaim downloads from a prior launch
@@ -109,11 +110,6 @@ extension WebBridge: WKScriptMessageHandler {
             #if os(macOS)
             Updater.shared.repush()                 // and the update stamp with it (#464)
             #endif
-            // Siri may have launched us with a command; the page can run it now.
-            VoiceCommandQueue.shared.ready { [weak self] command, ack in
-                guard let self else { return ack(false) }
-                self.pushVoiceCommand(command, ack: ack)
-            }
             // Headless e2e: DOBBY_SELFTEST_URL drives the real web→playNative→decode path.
             if let u = ProcessInfo.processInfo.environment["DOBBY_SELFTEST_URL"] {
                 // artist/album/poster included so the Now Playing merge path is
@@ -137,6 +133,14 @@ extension WebBridge: WKScriptMessageHandler {
             #if DEBUG
             if let mode = ProcessInfo.processInfo.environment["DOBBY_REMOTE_SELFTEST"] { RemoteSelfTest.run(mode, web: webView, playback: playback) }
             #endif
+        case "commandsReady":
+            // Posted at DOMContentLoaded, once the page's scripts defined the voice handler. A
+            // Siri or Share command pending since launch can run now (#695).
+            guard mainFrame else { return }
+            VoiceCommandQueue.shared.ready { [weak self] command, ack in
+                guard let self else { return ack(false) }
+                self.pushVoiceCommand(command, ack: ack)
+            }
         case "downloadNativeOffline":
             if let json = payload as? String { offline.startDownload(json) }
         case "downloadNativeBook":

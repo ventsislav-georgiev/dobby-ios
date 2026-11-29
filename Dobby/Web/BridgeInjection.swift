@@ -160,6 +160,10 @@ enum BridgeInjection {
         \(coreFetchShim(piEnabled: false /* the #508 answer of piEnabled above */))
           console.log('Dobby native bridge injected (canPlayNative=' + window.Dobby.canPlayNative + ')');
           post('ready', { canPlayNative: window.Dobby.canPlayNative, ua: navigator.userAgent });
+          // Every classic script (23-voice.js defines the voice handler) has run by DOMContentLoaded;
+          // `ready` above fires at document start, too early to hand the page a command (#695).
+          var onCommandsReady = function () { post('commandsReady', {}); };
+          document.addEventListener('DOMContentLoaded', onCommandsReady, { once: true });
         })();
         """
     }
