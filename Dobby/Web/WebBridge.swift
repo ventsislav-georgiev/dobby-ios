@@ -33,8 +33,10 @@ final class WebBridge: NSObject {
             }
         }
         // `deliver` is wired on `ready`, not here: a command handed over while the
-        // page is still loading has nothing to run it and would vanish.
-        VoiceCommandQueue.shared.deliver = nil
+        // page is still loading has nothing to run it and would vanish. Every shell (re)load
+        // and a dead WebContent process take it away again until the new page's `ready` (#695).
+        VoiceCommandQueue.shared.pageGone()
+        navigation.pageGone = { VoiceCommandQueue.shared.pageGone() }
         offline.activate()   // create bg session + reclaim downloads from a prior launch
         offline.pushIndex = { [weak self] json in
             self?.callJS("window.Dobby && window.Dobby._setOffline(\(json));")
@@ -58,11 +60,16 @@ final class WebBridge: NSObject {
              + "window.dobbyNativeAudioRoute && window.dobbyNativeAudioRoute({car:\(isCar)});")
     }
 
-    /// Hand a Siri command to the web app (see `js/23-voice.js`).
-    private func pushVoiceCommand(_ command: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: command),
-              let json = String(data: data, encoding: .utf8) else { return }
-        callJS("window.dobbyNativeVoiceCommand && window.dobbyNativeVoiceCommand(\(json));")
+    /// Hand a Siri command to the web app (see `js/23-voice.js`). `ack` gets true only when the
+    /// page's handler ran (a throw inside it still ran it); a dead or reloading page, a page
+    /// without the handler, or an evaluation error give false and the queue keeps the command (#695).
+    @MainActor
+    private func pushVoiceCommand(_ command: [String: Any], ack: @escaping @MainActor (Bool) -> Void) {
+        guard let webView, let data = try? JSONSerialization.data(withJSONObject: command),
+              let json = String(data: data, encoding: .utf8) else { ack(false); return }
+        webView.evaluateJavaScript(VoiceCommandQueue.js(json)) { result, error in
+            MainActor.assumeIsolated { ack(error == nil && (result as? Bool) == true) }
+        }
     }
 
     /// Evaluate a JS expression in the web app (native → web callback).
@@ -103,8 +110,10 @@ extension WebBridge: WKScriptMessageHandler {
             Updater.shared.repush()                 // and the update stamp with it (#464)
             #endif
             // Siri may have launched us with a command; the page can run it now.
-            VoiceCommandQueue.shared.deliver = { [weak self] command in self?.pushVoiceCommand(command) }
-            VoiceCommandQueue.shared.flush()
+            VoiceCommandQueue.shared.ready { [weak self] command, ack in
+                guard let self else { return ack(false) }
+                self.pushVoiceCommand(command, ack: ack)
+            }
             // Headless e2e: DOBBY_SELFTEST_URL drives the real web→playNative→decode path.
             if let u = ProcessInfo.processInfo.environment["DOBBY_SELFTEST_URL"] {
                 // artist/album/poster included so the Now Playing merge path is

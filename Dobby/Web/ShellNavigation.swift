@@ -21,6 +21,10 @@ final class ShellNavigation: NSObject, WKNavigationDelegate {
     static let paintPoll: TimeInterval = 0.1
     private var paintDeadline: Date?
 
+    /// #695: the page is going away (a shell (re)load starts or the WebContent process died). WebBridge
+    /// holds Siri and Share commands until the new page's `ready` instead of evaluating them into nothing.
+    var pageGone: (@MainActor () -> Void)?
+
     private let shellRoot: URL?
     /// The first URL `load` was given, the reload target when the page's own URL is unusable.
     private var shellURL: URL?
@@ -48,6 +52,7 @@ final class ShellNavigation: NSObject, WKNavigationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + loadWait) { [weak self] in self?.releaseLaunch("no page") }
         }
         guard let html = BundledShell.indexHTML(root: shellRoot) else { return }
+        MainActor.assumeIsolated { pageGone?() }
         webView.loadSimulatedRequest(URLRequest(url: loadURL), responseHTML: html)
     }
 
@@ -58,6 +63,7 @@ final class ShellNavigation: NSObject, WKNavigationDelegate {
     /// view and back stack (js/00-router.js restoreSession). The user scripts, message handlers
     /// and content rule list live in the configuration and come back with the new process.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        MainActor.assumeIsolated { pageGone?() }   // even past the reload limit: nothing runs commands now
         guard let shellURL else { return }   // nothing loaded yet; the first load is still on its way
         let now = Date()
         reloads.removeAll { now.timeIntervalSince($0) >= Self.window }

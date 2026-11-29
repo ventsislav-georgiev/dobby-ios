@@ -4670,3 +4670,52 @@ if app.count(".onOpenURL") != 1 or want not in app:
 print("PASS: the share extension opens only YouTubeLink.playURL, the iOS-only dobby scheme is the one Info.plist "
       "registers, and the app sends the page only a videoId YouTubeLink.videoId(playURL:) accepted (#695)")
 SHARELINKPY
+
+# #695 voice command delivery: a command (Siri, Share to Dobby) stays queued until the page
+# acknowledges its handler ran; a dead or reloading page gets it on the next ready, once.
+OUTVC="$(mktemp -d)/voice-command-queue-check"
+xcrun swiftc -o "$OUTVC" Dobby/Intents/VoiceCommand.swift Tests/VoiceCommandQueueCheck.swift
+"$OUTVC"
+# The WebKit glue cannot run here (WebBridge needs the whole app), so it is pinned: the page's
+# answer reaches the queue, ready goes through VoiceCommandQueue.ready, and every shell load and
+# the termination handler call pageGone before anything else can hand a command to the page.
+python3 - <<'VOICEACKPY'
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+
+def fail(msg):
+    sys.stderr.write("FAIL: %s (#695)\n" % msg)
+    sys.exit(1)
+
+bridge = strip_swift(open("Dobby/Web/WebBridge.swift").read(), "WebBridge.swift")
+nav = strip_swift(open("Dobby/Web/ShellNavigation.swift").read(), "ShellNavigation.swift")
+queue = strip_swift(open("Dobby/Intents/VoiceCommand.swift").read(), "VoiceCommand.swift")
+if "dobbyNativeVoiceCommand" in bridge:
+    fail("WebBridge must not call the page's voice handler itself; only VoiceCommandQueue.js, whose answer is checked")
+push = ('        webView.evaluateJavaScript(VoiceCommandQueue.js(json)) { result, error in\n'
+        '            MainActor.assumeIsolated { ack(error == nil && (result as? Bool) == true) }\n')
+if bridge.count("VoiceCommandQueue.js(") != 1 or push not in bridge:
+    fail("pushVoiceCommand must acknowledge only error == nil and a true answer from VoiceCommandQueue.js")
+if "else { ack(false); return }" not in bridge:
+    fail("pushVoiceCommand must answer false when it cannot evaluate")
+ready = ('            VoiceCommandQueue.shared.ready { [weak self] command, ack in\n'
+         '                guard let self else { return ack(false) }\n'
+         '                self.pushVoiceCommand(command, ack: ack)\n')
+if bridge.count("VoiceCommandQueue.shared.ready") != 1 or ready not in bridge or bridge.index('case "ready":') > bridge.index(ready):
+    fail("the page's ready must hand pushVoiceCommand to VoiceCommandQueue.ready with its ack")
+if "        navigation.pageGone = { VoiceCommandQueue.shared.pageGone() }\n" not in bridge:
+    fail("WebBridge.attach must wire ShellNavigation.pageGone to VoiceCommandQueue.pageGone")
+gone = "        MainActor.assumeIsolated { pageGone?() }"
+if nav.count(gone) != 2:
+    fail("ShellNavigation must call pageGone in load and in the termination handler")
+term = nav.index("func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {\n")
+if not nav[term:].split("\n", 1)[1].startswith(gone):
+    fail("the termination handler must call pageGone first, before the reload limit can return")
+if not nav.index("guard let html = BundledShell.indexHTML(") < nav.index(gone) < nav.index("webView.loadSimulatedRequest("):
+    fail("ShellNavigation.load must call pageGone right before the simulated load")
+if "    private var deliver: Deliver?\n" not in queue or queue.count("var deliver") != 1 or "func flush" in queue:
+    fail("VoiceCommandQueue must not expose a settable deliver or an unacknowledged flush")
+print("PASS: WebBridge acknowledges voice commands only on the page's true answer, ready goes through "
+      "VoiceCommandQueue.ready, and every shell load and WebContent death call pageGone first (#695)")
+VOICEACKPY
