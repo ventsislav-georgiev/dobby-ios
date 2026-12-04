@@ -71,10 +71,12 @@
 	<!-- #248 Type on TV: the in-app scan of the QR the TV's Settings guide shows (iOS only). -->
 	<key>NSCameraUsageDescription</key>
 	<string>Dobby uses the camera to scan the QR code on your TV, so this phone can send Settings to it.</string>
-	<!-- #237 Type on TV: the one service type the TV advertises while Dobby is in front on it. -->
+	<!-- #237 Type on TV: the service type the TV advertises while Dobby is in front on it.
+	     #709: the Mac share's own type, advertised by the macOS app while sharing is on. -->
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_dobby-link._tcp</string>
+		<string>_dobby-share._tcp</string>
 	</array>
 	<!-- #464: Sparkle, the DMG's self-update (macOS only; iOS never links Sparkle and ignores
 	     these). Values come from build settings, see project.yml; empty in every build but
