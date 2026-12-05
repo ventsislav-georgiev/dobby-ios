@@ -118,7 +118,7 @@ reads = {
                               '    with open(os.path.join(pub, "js", n), encoding="utf-8") as f:']),
     "TVLINKGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
                       ['with open("Dobby/Info.plist", "rb") as f:', 'with open("Dobby/DobbyMac.entitlements", "rb") as f:',
-                       'with open("project.yml") as f:']),
+                       'yml = open("project.yml").read()']),
     "TVLINKMACSIZEPY": ([SW], ['src = strip_swift(open(path).read(), path)'], []),
     "MACSHAREGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
                         ['with open("Dobby/Info.plist", "rb") as f:', 'with open("Dobby/Dobby.entitlements", "rb") as f:']),
@@ -4443,8 +4443,7 @@ if usage != "Dobby uses the camera to scan the QR code on your TV, so this phone
 # #731: the Mac app is not sandboxed but runs hardened, which blocks the camera without this key.
 with open("Dobby/DobbyMac.entitlements", "rb") as f:
     mac_ent = plistlib.load(f)
-with open("project.yml") as f:
-    yml = f.read()
+yml = open("project.yml").read()
 if mac_ent != {"com.apple.security.device.camera": True} \
         or yml.count('"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Dobby/DobbyMac.entitlements') != 1:
     fail248("the Mac build must sign with Dobby/DobbyMac.entitlements, which holds only com.apple.security.device.camera")
