@@ -39,3 +39,6 @@ python-support/
 
 # #637: the core package, fetched and sha256-verified by scripts/fetch-core-package.sh.
 Vendor/
+
+# Python bytecode left by Tests/run-checks.sh helpers
+__pycache__/

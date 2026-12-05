@@ -13,6 +13,9 @@ import AVFoundation
 /// #248, iOS and macOS (#731: the Mac's own or Continuity camera): the pair step offers Scan QR
 /// code before the code, and the page of a code-only pairing offers it in the toolbar; a scan of
 /// the picked TV's QR keeps the token and the settings key and opens the page with both. The payload and the key are never shown or logged either.
+/// #734, macOS only: a pairing (code or scan) or a paired TV picked from the list lands on a paired
+/// screen first, since on the Mac the pairing is what lets the TV play the Mac's downloads
+/// (MacShareHost); the TV's page opens only from its Search on the TV button. iOS opens the page.
 struct TvLinkSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var browser = TvLinkBrowser()
@@ -25,6 +28,10 @@ struct TvLinkSheet: View {
     @State private var busy = false
     @State private var scanning = false
     @State private var keyed = false
+    #if os(macOS)
+    @State private var searching = false
+    @ObservedObject private var share = MacShareHost.shared
+    #endif
 
     var body: some View {
         NavigationStack {
@@ -36,7 +43,7 @@ struct TvLinkSheet: View {
                     ToolbarItem(placement: .primaryAction) {
                         if scanning {
                             Button("Cancel") { scanning = false }
-                        } else if page != nil && !keyed {
+                        } else if onPage && !keyed {
                             Button("Scan QR code") { Task { await scan() } }
                         }
                     }
@@ -71,7 +78,57 @@ struct TvLinkSheet: View {
         #endif
     }
 
+    /// #734: the TV's page is showing. On the Mac only after Search on the TV; on iOS once it opens.
+    private var onPage: Bool {
+        #if os(macOS)
+        return page != nil && searching
+        #else
+        return page != nil
+        #endif
+    }
+
     @ViewBuilder private var steps: some View {
+        #if os(macOS)
+        if page != nil && !searching, let tv {
+            paired(tv)
+        } else {
+            flow
+        }
+        #else
+        flow
+        #endif
+    }
+
+    #if os(macOS)
+    /// #734: the Mac's paired screen. Only literals and the TV's DNS-SD name.
+    private func paired(_ tv: TvLinkBrowser.Tv) -> some View {
+        Form {
+            Section {
+                Text("Paired with ") + Text(tv.name)
+                Text(share.on ? "Mac downloads now play on this TV when Dobby is open on it."
+                              : "Mac downloads do not play on this TV while sharing is off. Turn it on below.")
+                Toggle("Share Downloads with TVs", isOn: $share.on)
+            }
+            Section {
+                Button("Search on the TV") { searching = true }
+                Button("Pair another TV") { back() }
+            }
+        }
+    }
+
+    /// Back to the TV list; the pairing stays stored.
+    @MainActor private func back() {
+        note = nil
+        page = nil
+        tv = nil
+        at = nil
+        keyed = false
+        askCode = false
+        searching = false
+    }
+    #endif
+
+    @ViewBuilder private var flow: some View {
         if let page {
             TvLinkPage(url: page)
                 .safeAreaInset(edge: .bottom) {

@@ -4211,17 +4211,19 @@ PIOFFVIDEODOWNLOADPY
 # check accepts (IPv4, bracketed IPv6 with no zone; a zone, a link-local IPv6 or a name refused).
 # ---------------------------------------------------------------------------
 # TvLinkPage.configuration is compiled in for its one pin: the TV page's store is non-persistent.
+# #734: MacShare.swift (and its OfflinePathAnchor) too, for the Mac paired screen's sharing toggle.
 OUT11="$(mktemp -d)/tv-link-check"
 xcrun swiftc -o "$OUT11" \
   Dobby/AppConfig.swift Dobby/ServerAddresses.swift Dobby/Web/ApiSchemeHandler.swift \
-  Dobby/TvLink/TvLink.swift Dobby/TvLink/TvLinkSheet.swift Tests/TvLinkCheck.swift
+  Dobby/TvLink/TvLink.swift Dobby/TvLink/TvLinkSheet.swift \
+  Dobby/Offline/OfflinePathAnchor.swift Dobby/MacShare/MacShare.swift Tests/TvLinkCheck.swift
 "$OUT11"
 
 # #237, the source guard: nothing in Dobby/TvLink shows or logs the address, port, token or code.
 # (1) no print-style call at all; (2) logs only through the one tv-link Logger, each a literal whose
 # only interpolation is an OSStatus; (3) every other string interpolation sits inside TvLink.url,
 # the one place an address and a token meet; (4) every view text is a plain literal, a choice of
-# two, the TV's service name on its list button, or `note`, which is only ever nil or a literal;
+# two, the TV's service name on its list button and (#734) on the Mac paired screen, or `note`, which is only ever nil or a literal;
 # (5) the service name is the DNS-SD instance name and nothing else. Ceiling: textual; a view text
 # API outside the pinned set, or a value reaching one through a helper, is not seen.
 # #248, the QR scan, which the host cannot run (no capture device): (6) the scanned payload goes
@@ -4314,7 +4316,7 @@ for path, text in src.items():
 if "import SwiftUI" in link:
     fail("TvLink.swift must stay view-free; views live in TvLinkSheet.swift")
 literal = r'"[^"\\]*"'
-allowed_args = {"note", "found.name"}
+allowed_args = {"note", "found.name", "tv.name"}
 views = re.compile(r"(?<![\w.])(Text|Button|Label|TextField|SecureField|Link|Toggle|Section|Menu|Picker|LabeledContent)\s*\("
                    r"|\.(navigationTitle|alert|confirmationDialog|help|accessibilityLabel|accessibilityValue|accessibilityHint|badge|prompt)\s*\(")
 seen = 0
@@ -4324,7 +4326,7 @@ for m in views.finditer(sheet):
     two = re.fullmatch(r"[\w.]+\s*\?\s*(%s)\s*:\s*(%s)" % (literal, literal), arg, re.S)
     if not (re.fullmatch(literal, arg) or two or arg in allowed_args):
         fail("TvLinkSheet shows %r: a view text must be a plain literal, a choice of two literals, "
-             "found.name or note" % arg)
+             "found.name, tv.name or note" % arg)
 if seen < 8:
     fail("only %d view text call(s) found in TvLinkSheet; the view scan is blind" % seen)
 note_lines = [l.strip() for l in sheet.split("\n") if re.search(r"\bnote\b", l)]
@@ -4479,9 +4481,9 @@ kept_at = sheet.index("case .kept(let token, let key):")
 if [l.strip() for l in sheet[kept_at:].split("\n")[1:4]] != ["note = nil", "keyed = true",
                                                              "page = TvLink.url(at, token: token, key: key)"]:
     fail248("a kept scan must clear the note, set keyed = true and open the page with the key, in that order")
-if lines.count("} else if page != nil && !keyed {") != 1:
+if lines.count("} else if onPage && !keyed {") != 1:
     fail248("the toolbar must offer Scan QR code only on an unkeyed page: expected one "
-            "'} else if page != nil && !keyed {'")
+            "'} else if onPage && !keyed {'")
 
 # (11) #731: the camera-denied note names the Mac's System Settings pane on macOS, Settings on iOS.
 mac_c = 'note = "Dobby cannot use the camera. Allow Camera for Dobby in System Settings > Privacy & Security > Camera."'
@@ -4531,6 +4533,75 @@ if len(re.findall(r"\.frame\(minWidth:", src)) != 1:
     fail("TvLinkSheet must carry exactly one sheet size, the macOS one on the NavigationStack")
 print("PASS: the Pair with a TV sheet has a macOS size on its NavigationStack, so every step shows (#727)")
 TVLINKMACSIZEPY
+
+# #734: on the Mac the point of pairing is that the TV plays the Mac's downloads (MacShareHost
+# announces to every paired TV), so a pairing (code or scan) or a paired TV picked from the list
+# lands on a paired screen, and the TV's page (with the #731 Scan QR code toolbar) opens only from
+# its Search on the TV button. iOS opens the page directly, as before. Pinned: (1) steps routes a set
+# page to paired(tv) on macOS until searching, and straight to flow (whose first branch is the page)
+# on iOS; (2) onPage, which gates the toolbar's Scan, is page + searching on macOS, page on iOS;
+# (3) searching is written only true by the Search on the TV button and false by back(), so no pair,
+# scan or open path skips the paired screen; (4) the paired screen shows the TV's name, the sharing
+# line and the same MacShareHost toggle as the menu, and offers Search on the TV and Pair another
+# TV. Ceiling: textual; it cannot render the screen.
+python3 - <<'TVLINKPAIREDPY'
+import re
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+path = "Dobby/TvLink/TvLinkSheet.swift"
+sheet = strip_swift(open(path).read(), path)
+app = strip_swift(open("Dobby/DobbyApp.swift").read(), "Dobby/DobbyApp.swift")
+def fail(msg):
+    sys.stderr.write("FAIL: %s (#734)\n" % msg)
+    sys.exit(1)
+def body(head, close="\n    }\n"):
+    if sheet.count(head) != 1:
+        fail("expected exactly one %r in TvLinkSheet" % head.strip())
+    at = sheet.index(head)
+    return [l.strip() for l in sheet[at:sheet.index(close, at)].split("\n")[1:] if l.strip()]
+# (1)
+if body("    @ViewBuilder private var steps: some View {\n") != [
+        "#if os(macOS)", "if page != nil && !searching, let tv {", "paired(tv)", "} else {", "flow", "}",
+        "#else", "flow", "#endif"]:
+    fail("steps must show paired(tv) for a set page on macOS until Search on the TV, and flow on iOS")
+flow = body("    @ViewBuilder private var flow: some View {\n")
+if flow[:2] != ["if let page {", "TvLinkPage(url: page)"]:
+    fail("flow's first branch must be the TV page, so iOS opens it as soon as page is set")
+# (2)
+if body("    private var onPage: Bool {\n") != ["#if os(macOS)", "return page != nil && searching", "#else",
+                                                "return page != nil", "#endif"]:
+    fail("onPage must be page != nil && searching on macOS and page != nil on iOS")
+# (3)
+writes = re.findall(r"(?<![\w.])(?<!var )searching\s*=[^=]\s*([^;\n}]*)", sheet)
+lines = [l.strip() for l in sheet.split("\n")]
+if sorted(w.strip() for w in writes) != ["false", "true"] \
+        or lines.count('Button("Search on the TV") { searching = true }') != 1 \
+        or "searching = false" not in body("    @MainActor private func back() {\n"):
+    fail("searching must be set true only by the Search on the TV button and false only by back(); got %r" % writes)
+for fn in ["    @MainActor private func open(_ found: TvLinkBrowser.Tv) async {\n", "    @MainActor private func pair() async {\n",
+           "    @MainActor private func scanned(_ payload: String?) {\n"]:
+    if any("searching" in l for l in body(fn)):
+        fail("%s must not touch searching: a pairing lands on the Mac's paired screen" % fn.strip())
+# (4)
+paired = body("    private func paired(_ tv: TvLinkBrowser.Tv) -> some View {\n")
+for need in ['Text("Paired with ") + Text(tv.name)', 'Toggle("Share Downloads with TVs", isOn: $share.on)',
+             'Button("Search on the TV") { searching = true }', 'Button("Pair another TV") { back() }',
+             'Text(share.on ? "Mac downloads now play on this TV when Dobby is open on it."']:
+    if paired.count(need) != 1:
+        fail("the Mac paired screen must carry %r" % need)
+if sheet.count("Text(tv.name)") != 1 or lines.count("@ObservedObject private var share = MacShareHost.shared") != 1 \
+        or app.count('Toggle("Share Downloads with TVs", isOn: $share.on)') != 1:
+    fail("the paired screen shows the TV's name once and the menu's own MacShareHost toggle")
+mac = re.search(r"\n    #if os\(macOS\)\n    @State private var searching = false\n"
+                r"    @ObservedObject private var share = MacShareHost.shared\n    #endif\n", sheet)
+pmac = sheet.rfind("\n    #if os(macOS)\n", 0, sheet.index("    private func paired("))
+if not mac or pmac < 0 or "#endif" in sheet[pmac + 15:sheet.index("    private func paired(")] \
+        or sheet.index("@MainActor private func back()") > sheet.index("\n    #endif\n", pmac + 15):
+    fail("searching, the share toggle, paired and back must sit inside #if os(macOS)")
+print("PASS: on macOS a pairing or a paired TV lands on the paired screen (name, sharing line and toggle, "
+      "Pair another TV) and the TV page opens only from Search on the TV; iOS opens the page directly (#734)")
+TVLINKPAIREDPY
 
 # ---------------------------------------------------------------------------
 # #709 Mac share. MacShareCheck runs the Range math (closed, open-ended, suffix, invalid and
