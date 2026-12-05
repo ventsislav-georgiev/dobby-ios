@@ -111,93 +111,96 @@ enum StyleSheetCheck {
                             canvas: .zero, view: CGSize(width: 1000, height: 500))
         check(u == CGRect(x: 0, y: 450, width: 1000, height: 50), "unknown canvas: bottom-centred, shrunk to fit")
 
-        // #717: picture subtitles follow Size and Position (Android PictureSubtitleLayout).
+        // #717 / #725: picture subtitles follow Size and Position (Android PictureSubtitleLayout).
         typealias Img = (origin: CGPoint, size: CGSize)
         let cv = CGSize(width: 1000, height: 500), vw = CGSize(width: 1000, height: 500)
-        func rects(_ imgs: [Img], _ scale: CGFloat, _ offset: CGFloat) -> [CGRect] {
-            S.imageRects(imgs, canvas: cv, view: vw, scale: scale, offset: offset)
+        func rects(_ imgs: [Img], _ scale: CGFloat, _ lift: CGFloat) -> [CGRect] {
+            S.imageRects(imgs, canvas: cv, view: vw, scale: scale, lift: lift)
         }
         func near(_ a: CGRect, _ b: CGRect) -> Bool {
             abs(a.minX - b.minX) < 0.01 && abs(a.minY - b.minY) < 0.01
                 && abs(a.width - b.width) < 0.01 && abs(a.height - b.height) < 0.01
         }
-        let one: [Img] = [(CGPoint(x: 300, y: 400), CGSize(width: 400, height: 50))]
-        let base = S.imageRect(origin: one[0].origin, imageSize: one[0].size, canvas: cv, view: vw)
-        check(S().imageScale == 1 && S().imageOffset == 0, "default size and position: scale 1, offset 0")
-        check(rects(one, S().imageScale, S().imageOffset) == [base], "defaults draw the image exactly as authored")
+        func at(_ i: Int) -> S { var p = S(); p.positionIndex = i; return p }
+
+        // The lift (Android subtitleLift): 3 % margin plus the step, Top held at 95 %, monotonic.
+        check(S.bottomMargin == 0.03, "#725: the Bottom margin is Android's 3 %")
+        check(abs(at(0).lift - 0.03) < 1e-9 && abs(S().lift - 0.08) < 1e-9 && abs(at(18).lift - 0.93) < 1e-9
+              && abs(at(19).lift - 0.95) < 1e-9, "lift: Bottom 3 %, default 8 %, +90 % 93 %, Top 95 %")
+        check(S.positionFractions.indices.dropFirst().allSatisfy { at($0).lift > at($0 - 1).lift },
+              "lift rises with every Position step")
+        check(S().imageScale == 1, "the default size is scale 1")
         check(abs(load(["dobby.subtitleSizeStep": 8]).imageScale - 1.4) < 1e-9, "7 % over the 5 % default is scale 1.4")
         check(abs(load(["dobby.subtitleSizeStep": 0]).imageScale - 0.6) < 1e-9, "#725: 3 % over the 5 % default is scale 0.6")
         check(abs(load(["dobby.subtitleSizeStep": 1]).imageScale - 0.7) < 1e-9, "#725: 3.5 % over the 5 % default is scale 0.7")
-        check(abs(load(["dobby.subtitlePositionIndex": 3]).imageOffset - 0.10) < 1e-9, "+15 % over the +5 % default is offset 0.10")
-        check(load(["dobby.subtitlePositionIndex": 0]).imageAtBottom && !S().imageAtBottom, "only Bottom pins the picture to the bottom")
 
-        // Scale 1.5 around the bottom centre (500, 450).
-        check(near(rects(one, 1.5, 0)[0], CGRect(x: 500 - 300, y: 450 - 75, width: 600, height: 75)),
-              "scale grows around the bottom centre")
-        check(near(rects(one, 0.5, 0)[0], CGRect(x: 500 - 100, y: 450 - 25, width: 200, height: 25)),
-              "scale shrinks around the bottom centre")
+        // A lower-half cue (y 400...450) goes to the lift line, up or down from where it was authored.
+        let one: [Img] = [(CGPoint(x: 300, y: 400), CGSize(width: 400, height: 50))]
+        check(near(rects(one, 1, 0.08)[0], CGRect(x: 300, y: 410, width: 400, height: 50)), "default: bottom at 1 - 8 %")
+        check(near(rects(one, 1, 0.20)[0], CGRect(x: 300, y: 350, width: 400, height: 50)), "a higher step moves it up")
+        check(near(rects(one, 1.5, 0.08)[0], CGRect(x: 200, y: 460 - 75, width: 600, height: 75)),
+              "scale grows around the bottom centre, on the line")
+        check(near(rects(one, 0.5, 0.08)[0], CGRect(x: 400, y: 460 - 25, width: 200, height: 25)),
+              "scale shrinks around the bottom centre, on the line")
 
         // A two-part group keeps its layout: every gap and size scales by the same factor.
         let two: [Img] = [(CGPoint(x: 400, y: 300), CGSize(width: 200, height: 40)),
                           (CGPoint(x: 300, y: 400), CGSize(width: 400, height: 50))]
         let gb = two.map { S.imageRect(origin: $0.origin, imageSize: $0.size, canvas: cv, view: vw) }
-        let g = rects(two, 1.5, 0)
-        check(near(g[1], CGRect(x: 200, y: 375, width: 600, height: 75)), "the group's lower part scales around its bottom centre")
-        check(near(g[0], CGRect(x: 500 - 150, y: 450 - 1.5 * 150, width: 300, height: 60)), "the upper part keeps its place in the group")
+        let g = rects(two, 1.5, 0.08)
+        check(near(g[1], CGRect(x: 200, y: 385, width: 600, height: 75)), "the group's lower part sits on the line")
+        check(near(g[0], CGRect(x: 350, y: 450 - 1.5 * 150 + 10, width: 300, height: 60)), "the upper part keeps its place in the group")
         check(abs((g[1].minY - g[0].maxY) - 1.5 * (gb[1].minY - gb[0].maxY)) < 0.01, "the gap between the parts scales with the group")
 
-        // Position: up by offset x view height, size untouched.
-        check(near(rects(one, 1, 0.1)[0], CGRect(x: 300, y: 400 - 50, width: 400, height: 50)), "offset 0.1 moves the image up 10 % of the view")
+        // An upper-half group keeps its authored place at every step and scales around its top centre.
+        let upper: [Img] = [(CGPoint(x: 300, y: 50), CGSize(width: 400, height: 50))]
+        let ub = S.imageRect(origin: upper[0].origin, imageSize: upper[0].size, canvas: cv, view: vw)
+        check(S.positionFractions.indices.allSatisfy { rects(upper, 1, CGFloat(at($0).lift)) == [ub] },
+              "an upper-half group is never moved by Position")
+        check(near(rects(upper, 2, 0.03)[0], CGRect(x: 100, y: 50, width: 800, height: 100)), "an upper group scales around its top centre")
 
-        // Clamps: bottom (shifted back up), top (shifted back down), growth (stops at the view).
-        check(near(rects(one, 1, -0.2)[0], CGRect(x: 300, y: 450, width: 400, height: 50)), "pushed below the bottom is shifted back inside")
-        check(near(rects(one, 1, 2)[0], CGRect(x: 300, y: 0, width: 400, height: 50)), "pushed above the top is shifted back inside")
+        // Clamps: top (shifted back down), growth (stops at the view), sides.
+        let tall: [Img] = [(CGPoint(x: 300, y: 300), CGSize(width: 400, height: 200))]
+        check(near(rects(tall, 1, 0.95)[0], CGRect(x: 300, y: 0, width: 400, height: 200)), "Top never pushes a group off the top")
         let wide: [Img] = [(CGPoint(x: 100, y: 400), CGSize(width: 800, height: 50))]
-        check(near(rects(wide, 3, 0)[0], CGRect(x: 0, y: 450 - 50 * 1.25, width: 1000, height: 62.5)), "growth stops at the view width")
+        check(near(rects(wide, 3, 0.08)[0], CGRect(x: 0, y: 460 - 62.5, width: 1000, height: 62.5)), "growth stops at the view width")
         let off: [Img] = [(CGPoint(x: 0, y: 400), CGSize(width: 400, height: 50))]
-        check(near(rects(off, 1, 0.05)[0], CGRect(x: 0, y: 375, width: 400, height: 50)), "left edge stays on screen")
+        check(near(rects(off, 1.5, 0.08)[0], CGRect(x: 0, y: 460 - 75, width: 600, height: 75)), "left edge stays on screen")
         let big: [Img] = [(CGPoint(x: 0, y: 0), CGSize(width: 1000, height: 500))]
-        check(rects(big, 2, 0) == rects(big, 1, 0), "a group already as big as the view is not grown")
+        check(rects(big, 2, 0.08) == rects(big, 1, 0.08) && near(rects(big, 1, 0.08)[0], CGRect(origin: .zero, size: vw)),
+              "a group as big as the view is not grown and stays inside")
 
-        // #725: Bottom puts the group's bottom at the margin above the screen's edge, in any mode.
-        let vb = CGSize(width: 1000, height: 500), m = 500 * CGFloat(S.bottomMargin)
-        // Letterboxed 2.40 picture fitted into a 2:1 view: the cue authored inside the picture.
+        // #725 owner case: a letterboxed 2.40 film fitted into a 2:1 view, cue authored inside the picture.
         let film = CGSize(width: 1920, height: 800)
         let filmCue: [Img] = [(CGPoint(x: 660, y: 640), CGSize(width: 600, height: 80))]
-        let fb = S.imageRects(filmCue, canvas: film, view: vb, scale: 1, offset: 0, bottom: true)[0]
-        check(abs(fb.maxY - (500 - m)) < 0.01 && fb.minY >= 0, "letterboxed film cue drops to the screen's bottom margin")
-        check(abs(fb.height - S.imageRect(origin: filmCue[0].origin, imageSize: filmCue[0].size, canvas: film, view: vb).height) < 0.01,
-              "Bottom moves, never resizes")
-        // 1080p canvas with a 16:9 cue in a 2:1 (full screen / fill) view, scaled up and down.
+        func filmAt(_ i: Int, _ k: CGFloat = 1) -> CGRect {
+            S.imageRects(filmCue, canvas: film, view: cv, scale: k, lift: CGFloat(at(i).lift))[0]
+        }
+        let authored = S.imageRect(origin: filmCue[0].origin, imageSize: filmCue[0].size, canvas: film, view: cv)
+        check(authored.maxY < 420, "the authored 2.40 cue sits inside the picture, above the bar")
+        check(abs(filmAt(0).maxY - 500 * 0.97) < 0.01, "Bottom: the 2.40 cue's bottom at 97 % of the screen")
+        check(abs((filmAt(0).maxY - filmAt(1).maxY) - 0.05 * 500) < 0.01, "Bottom and +5 % differ by exactly 5 % on the 2.40 cue")
+        // Strictly up while it fits; the highest steps hold it at the top edge (never lower).
+        check(S.positionFractions.indices.dropFirst().allSatisfy {
+                  filmAt($0).maxY < filmAt($0 - 1).maxY || (filmAt($0).minY == 0 && filmAt($0).maxY <= filmAt($0 - 1).maxY) },
+              "the 2.40 cue rises with every Position step until the top edge holds it")
+        check(abs(filmAt(0).height - authored.height) < 0.01, "Position moves, never resizes")
+        // 1080p canvas, 16:9 cue in a 2:1 view, scaled down and up: on the Bottom line, inside the view.
         let hd = CGSize(width: 1920, height: 1080)
         let hdCue: [Img] = [(CGPoint(x: 560, y: 900), CGSize(width: 800, height: 100))]
         for k: CGFloat in [0.6, 1, 2.4] {
-            let rr = S.imageRects(hdCue, canvas: hd, view: vb, scale: k, offset: 0, bottom: true)[0]
-            check(abs(rr.maxY - (500 - m)) < 0.01 && rr.minX >= 0 && rr.maxX <= 1000 && rr.minY >= 0,
-                  "Bottom at scale \(k): at the margin, inside the view")
+            let rr = S.imageRects(hdCue, canvas: hd, view: cv, scale: k, lift: 0.03)[0]
+            check(abs(rr.maxY - 485) < 0.01 && rr.minX >= 0 && rr.maxX <= 1000 && rr.minY >= 0,
+                  "Bottom at scale \(k): on the line, inside the view")
         }
-        // A two-part group keeps its layout at Bottom.
-        let b2 = S.imageRects(two, canvas: cv, view: vw, scale: 1, offset: 0, bottom: true)
-        check(abs(b2[1].maxY - (500 - m)) < 0.01 && abs((b2[1].minY - b2[0].minY) - (gb[1].minY - gb[0].minY)) < 0.01,
-              "a two-part group drops together")
-        // Already under the margin line: never lifted.
-        let low: [Img] = [(CGPoint(x: 300, y: 445), CGSize(width: 400, height: 50))]
-        check(S.imageRects(low, canvas: cv, view: vw, scale: 1, offset: 0, bottom: true)[0].maxY == 495
-              && S.imageRects(low, canvas: cv, view: vw, scale: 1, offset: 0, bottom: true)[0].maxY > 500 - m,
-              "a cue already below the margin line stays where it is")
-        // Unknown canvas (bottom-centred at the edge): already lower, so never lifted.
-        check(S.imageRects([(CGPoint.zero, CGSize(width: 100, height: 20))], canvas: .zero, view: vw,
-                           scale: 1, offset: 0, bottom: true)[0].maxY == 500, "unknown canvas at the edge is not lifted")
-        // Text: Bottom lifts by the margin only; every other position is unchanged.
-        var tb = S(); tb.positionIndex = 0
-        check(tb.textLiftFraction == S.bottomMargin && S.bottomMargin > 0 && S.bottomMargin < S.positionFractions[1],
-              "text at Bottom sits the margin above the edge, below +5 %")
-        check(S.positionFractions.indices.dropFirst().allSatisfy { i in var p = S(); p.positionIndex = i; return p.textLiftFraction == p.positionFraction },
-              "text above Bottom lifts by its position")
+        // Unknown canvas (bottom-centred at the edge): lifted to the line like any lower group.
+        check(abs(S.imageRects([(CGPoint.zero, CGSize(width: 100, height: 20))], canvas: .zero, view: vw,
+                               scale: 1, lift: 0.03)[0].maxY - 485) < 0.01, "unknown canvas sits on the Bottom line")
 
-        // Text cues never reach imageRects; the settings leave text sizes where they were.
+        // Text cues never reach imageRects: size and background read the settings directly, and
+        // SubtitleOverlay pads text by the same lift, so text and pictures share one line.
         check(S().sizeFraction == 0.05 && S().positionFraction == 0.05 && S().backgroundOpacity == 1,
-              "text size, lift and background still read the settings directly")
+              "text size, position and background still read the settings directly")
         print("StyleSheetCheck: all checks passed")
     }
 }
