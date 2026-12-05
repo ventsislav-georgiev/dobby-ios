@@ -23,6 +23,9 @@ struct DobbyApp: App {
                 .environmentObject(playback)
                 .environmentObject(offline)
                 .ignoresSafeArea()
+                #if os(macOS)
+                .dobbyFullScreenTitlebarOnHover()
+                #endif
                 #if os(iOS)
                 // #695: Share to Dobby opens dobby://play-youtube?v=<id>, warm or cold (SwiftUI hands a
                 // cold launch's URL here too, and the queue holds it until the page is ready). Any app
@@ -49,6 +52,24 @@ struct DobbyApp: App {
         #endif
     }
 }
+
+#if os(macOS)
+extension View {
+    /// #720: SwiftUI's window controller answers window(_:willUseFullScreenPresentationOptions:)
+    /// without .autoHideToolbar by default, so in full screen the title bar strip (traffic lights,
+    /// title) stayed on screen over the page while only the menu bar auto-hid. .onHover makes it add
+    /// .autoHideToolbar: the page gets the whole screen and the strip slides in with the menu bar
+    /// at the top edge. Windowed mode is unchanged.
+    /// shortcut: macOS 14 has no such modifier and keeps the strip; upgrade only if 14 matters.
+    @ViewBuilder func dobbyFullScreenTitlebarOnHover() -> some View {
+        if #available(macOS 15.0, *) {
+            windowToolbarFullScreenVisibility(.onHover)
+        } else {
+            self
+        }
+    }
+}
+#endif
 
 #if os(iOS)
 import UIKit
