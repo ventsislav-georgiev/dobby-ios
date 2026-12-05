@@ -4399,7 +4399,7 @@ if sum(l.count('"Scan QR code"') for l in hits) != 2 or sum(l.count("scanning = 
 # browser maps a denial through isDenied (the .waiting policy-denied case TvLinkCheck runs).
 mac_t = "Allow Local Network for Dobby in System Settings > Privacy & Security."
 ios_t = "Allow Local Network for Dobby in Settings."
-at = sheet.find("#if os(macOS)\n")
+at = sheet.rfind("#if os(macOS)\n", 0, max(sheet.find(mac_t), 0))
 ed = sheet.find("#endif", at)
 branch = sheet[at:ed] if at >= 0 else ""
 if branch.count(mac_t) != 1 or "#else" not in branch or branch.index("#else") < branch.index(mac_t) \
