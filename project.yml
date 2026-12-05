@@ -76,7 +76,9 @@ targets:
         # first signed DMG would move WebKit storage and offline files into a fresh container
         # and the owner's data would be gone. Developer ID does not need the sandbox, and
         # network.client and user-selected files only mean anything inside one.
-        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": ""
+        # #731: the Mac file holds only the camera, which the hardened runtime blocks without it
+        # (Type on TV's QR scan); still no sandbox.
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Dobby/DobbyMac.entitlements
         # #482: a Mac app keeps its frameworks in Contents/Frameworks, one level up from the
         # executable; the iOS-style @executable_path/Frameworks alone finds none of them. Python's
         # binary modules load libssl and friends through @rpath/Python.framework/..., and the

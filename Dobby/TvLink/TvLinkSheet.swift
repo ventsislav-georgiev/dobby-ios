@@ -1,6 +1,6 @@
 import SwiftUI
 import WebKit
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import AVFoundation
 #endif
 
@@ -10,9 +10,9 @@ import AVFoundation
 /// A rotated token: the TV's page shows its own "pair again" status on a 401, and the next open's
 /// GET /v1/state probe drops the token and key items (TvLink.answered). No WKWebView hook can do more:
 /// with App-Bound Domains on, iOS turns off user scripts and message handlers on a LAN origin.
-/// #248, iOS only: the pair step offers Scan QR code before the code, and the page of a code-only
-/// pairing offers it in the toolbar; a scan of the picked TV's QR keeps the token and the settings
-/// key and opens the page with both. The payload and the key are never shown or logged either.
+/// #248, iOS and macOS (#731: the Mac's own or Continuity camera): the pair step offers Scan QR
+/// code before the code, and the page of a code-only pairing offers it in the toolbar; a scan of
+/// the picked TV's QR keeps the token and the settings key and opens the page with both. The payload and the key are never shown or logged either.
 struct TvLinkSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var browser = TvLinkBrowser()
@@ -32,7 +32,7 @@ struct TvLinkSheet: View {
                 .navigationTitle("Type on TV")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                    #if os(iOS)
+                    #if os(iOS) || os(macOS)
                     ToolbarItem(placement: .primaryAction) {
                         if scanning {
                             Button("Cancel") { scanning = false }
@@ -53,7 +53,7 @@ struct TvLinkSheet: View {
     }
 
     @ViewBuilder private var content: some View {
-        #if os(iOS)
+        #if os(iOS) || os(macOS)
         if scanning {
             TvLinkScanner(found: scanned)
                 .ignoresSafeArea(edges: .bottom)
@@ -79,7 +79,7 @@ struct TvLinkSheet: View {
                 }
         } else if askCode {
             Form {
-                #if os(iOS)
+                #if os(iOS) || os(macOS)
                 Section {
                     Button("Scan QR code") { Task { await scan() } }
                         .disabled(busy)
@@ -177,11 +177,15 @@ struct TvLinkSheet: View {
         }
     }
 
-    #if os(iOS)
+    #if os(iOS) || os(macOS)
     @MainActor private func scan() async {
         note = nil
         guard await AVCaptureDevice.requestAccess(for: .video) else {
+            #if os(macOS)
+            note = "Dobby cannot use the camera. Allow Camera for Dobby in System Settings > Privacy & Security > Camera."
+            #else
             note = "Dobby cannot use the camera. Allow Camera for Dobby in Settings."
+            #endif
             return
         }
         scanning = true
@@ -209,18 +213,22 @@ struct TvLinkSheet: View {
     #endif
 }
 
+#if os(iOS) || os(macOS)
 #if os(iOS)
+typealias TvLinkScanBase = UIViewController
+#else
+typealias TvLinkScanBase = NSViewController
+#endif
+
 /// #248: the camera, reading one QR code. startRunning blocks, so the session starts and stops on
 /// its own queue, never main; the first QR read stops it and goes to `found`, never shown or
 /// logged. nil is a camera the app cannot use (none, as in the simulator, or its input refused).
-struct TvLinkScanner: UIViewControllerRepresentable {
+/// #731: the same controller on the Mac (AVCaptureMetadataOutput reads QR there since macOS 13);
+/// only the view plumbing differs.
+struct TvLinkScanner {
     let found: (String?) -> Void
 
-    func makeUIViewController(context: Context) -> Camera { Camera(found: found) }
-    func updateUIViewController(_ camera: Camera, context: Context) {}
-    static func dismantleUIViewController(_ camera: Camera, coordinator: ()) { camera.stop() }
-
-    final class Camera: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    final class Camera: TvLinkScanBase, AVCaptureMetadataOutputObjectsDelegate {
         private let found: (String?) -> Void
         private let session = AVCaptureSession()
         private let queue = DispatchQueue(label: "tv-link.scan")
@@ -234,9 +242,19 @@ struct TvLinkScanner: UIViewControllerRepresentable {
 
         required init?(coder: NSCoder) { nil }
 
+        /// The view's layer, optional on macOS until wantsLayer.
+        private var host: CALayer? { view.layer }
+
+        #if os(macOS)
+        override func loadView() {
+            view = NSView()
+            view.wantsLayer = true
+        }
+        #endif
+
         override func viewDidLoad() {
             super.viewDidLoad()
-            view.backgroundColor = .black
+            host?.backgroundColor = CGColor(gray: 0, alpha: 1)
             let output = AVCaptureMetadataOutput()
             guard let camera = AVCaptureDevice.default(for: .video),
                   let input = try? AVCaptureDeviceInput(device: camera),
@@ -254,15 +272,22 @@ struct TvLinkScanner: UIViewControllerRepresentable {
             output.setMetadataObjectsDelegate(self, queue: .main)
             let preview = AVCaptureVideoPreviewLayer(session: session)
             preview.videoGravity = .resizeAspectFill
-            view.layer.addSublayer(preview)
+            host?.addSublayer(preview)
             self.preview = preview
             queue.async { [session] in session.startRunning() }
         }
 
+        #if os(macOS)
+        override func viewDidLayout() {
+            super.viewDidLayout()
+            preview?.frame = view.bounds
+        }
+        #else
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
             preview?.frame = view.bounds
         }
+        #endif
 
         func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject],
                             from connection: AVCaptureConnection) {
@@ -280,6 +305,20 @@ struct TvLinkScanner: UIViewControllerRepresentable {
         func stop() { queue.async { [session] in session.stopRunning() } }
     }
 }
+
+#if os(iOS)
+extension TvLinkScanner: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Camera { Camera(found: found) }
+    func updateUIViewController(_ camera: Camera, context: Context) {}
+    static func dismantleUIViewController(_ camera: Camera, coordinator: ()) { camera.stop() }
+}
+#else
+extension TvLinkScanner: NSViewControllerRepresentable {
+    func makeNSViewController(context: Context) -> Camera { Camera(found: found) }
+    func updateNSViewController(_ camera: Camera, context: Context) {}
+    static func dismantleNSViewController(_ camera: Camera, coordinator: ()) { camera.stop() }
+}
+#endif
 #endif
 
 /// The TV's phone page, with no address bar, and nothing persists. A 401 is the page's own to
