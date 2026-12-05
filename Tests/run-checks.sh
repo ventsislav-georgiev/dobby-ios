@@ -117,7 +117,8 @@ reads = {
                              ['    with open(path, encoding="utf-8") as f:',
                               '    with open(os.path.join(pub, "js", n), encoding="utf-8") as f:']),
     "TVLINKGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
-                      ['with open("Dobby/Info.plist", "rb") as f:']),
+                      ['with open("Dobby/Info.plist", "rb") as f:', 'with open("Dobby/DobbyMac.entitlements", "rb") as f:',
+                       'with open("project.yml") as f:']),
     "TVLINKMACSIZEPY": ([SW], ['src = strip_swift(open(path).read(), path)'], []),
     "MACSHAREGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
                         ['with open("Dobby/Info.plist", "rb") as f:', 'with open("Dobby/Dobby.entitlements", "rb") as f:']),
@@ -4226,9 +4227,12 @@ xcrun swiftc -o "$OUT11" \
 # #248, the QR scan, which the host cannot run (no capture device): (6) the scanned payload goes
 # only to TvLink.keep and the settings key only to TvLink.url, and the URL adds the key by
 # concatenation behind its isToken guard; (7) the scanner and every scan affordance sit inside
-# #if os(iOS), so the macOS build has none; (8) Info.plist carries the one fixed
-# NSCameraUsageDescription; (9) the capture session starts and stops on its own queue, never
-# main, and stops on the first read and on dismiss.
+# #if os(iOS) || os(macOS) (#731: the Mac scans too; any other platform has none), the affordances
+# directly in it, never behind a nested one-platform #if, and the one Camera serves both through a
+# typealias base and one representable each; (8) Info.plist carries the one fixed
+# NSCameraUsageDescription and the Mac entitlements the camera (hardened runtime); (9) the capture
+# session starts and stops on its own queue, never main, and stops on the first read and on
+# dismiss on both platforms; (11) the camera-denied note names System Settings on macOS, Settings on iOS.
 python3 - <<'TVLINKGUARDPY'
 import glob
 import plistlib
@@ -4370,30 +4374,51 @@ for need in ["        guard let literal = hostLiteral(at.host), token.map(isToke
         fail248("TvLink.url must add the key only behind its isToken guard, by concatenation: missing %r" % need)
 
 # (7)
-ios, stack = [], []
+SCOPE = "#if os(iOS) || os(macOS)"
+ios, stack, conds, innermost = [], [], [], []
 for l in sheet.split("\n"):
     t = l.strip()
     if t.startswith("#if "):
-        stack.append(t == "#if os(iOS)")
+        stack.append(t == SCOPE)
+        conds.append(t)
     elif (t.startswith("#elseif") or t == "#else" or t == "#endif") and not stack:
         fail248("TvLinkSheet's #if blocks do not balance: %r with no open #if" % t)
     elif t.startswith("#elseif") or t == "#else":
         stack[-1] = False
+        conds[-1] = t
     elif t == "#endif":
         stack.pop()
+        conds.pop()
     ios.append((l, any(stack)))
+    innermost.append((t, conds[-1] if conds else None))
 if stack:
     fail248("TvLinkSheet's #if blocks do not balance: %d left open" % len(stack))
-scan_rx = re.compile(r'\b(AVFoundation|AVCapture\w*|AVMetadata\w*|TvLinkScanner|UIViewController\w*|requestAccess|scan|scanned|Camera)\b'
+scan_rx = re.compile(r'\b(AVFoundation|AVCapture\w*|AVMetadata\w*|TvLinkScanner|TvLinkScanBase|UIViewController\w*|NSViewController\w*|requestAccess|scan|scanned|Camera)\b'
                      r'|"Scan QR code"|scanning = true|\bif scanning\b')
 outside = [l.strip() for l, inside in ios if scan_rx.search(l) and not inside]
 hits = [l.strip() for l, inside in ios if scan_rx.search(l) and inside]
 if outside:
-    fail248("the scanner and every scan affordance must sit inside #if os(iOS); outside: %r" % outside)
+    fail248("the scanner and every scan affordance must sit inside %s; outside: %r" % (SCOPE, outside))
 if sum(l.count('"Scan QR code"') for l in hits) != 2 or sum(l.count("scanning = true") for l in hits) != 1 \
-        or not any(l.startswith("struct TvLinkScanner: UIViewControllerRepresentable {") for l in hits) or len(hits) < 20:
+        or not any(l.startswith("struct TvLinkScanner {") for l in hits) or len(hits) < 20:
     fail248("the scan pins are blind: expected the two Scan QR code buttons, one scanning = true and "
-            "the TvLinkScanner struct inside #if os(iOS)")
+            "the TvLinkScanner struct inside %s" % SCOPE)
+# #731: the affordances and the shared Camera sit directly in the two-platform scope, so neither
+# platform can lose Scan behind a nested #if os(iOS); each platform has exactly one representable.
+direct = ['Button("Scan QR code") { Task { await scan() } }', "scanning = true", "TvLinkScanner(found: scanned)",
+          "final class Camera: TvLinkScanBase, AVCaptureMetadataOutputObjectsDelegate {",
+          "switch TvLink.keep(payload, tv: tv.name, at: at, store: TvLink.store) {", "struct TvLinkScanner {"]
+for need in direct:
+    got = [c for t, c in innermost if t == need]
+    if not got or any(c != SCOPE for c in got):
+        fail248("%r must sit directly inside %s, not behind a nested #if; got %r" % (need, SCOPE, got))
+pairs = [("typealias TvLinkScanBase = UIViewController", "#if os(iOS)"),
+         ("typealias TvLinkScanBase = NSViewController", "#else"),
+         ("extension TvLinkScanner: UIViewControllerRepresentable {", "#if os(iOS)"),
+         ("extension TvLinkScanner: NSViewControllerRepresentable {", "#else")]
+for need, cond in pairs:
+    if [c for t, c in innermost if t == need] != [cond]:
+        fail248("the Camera serves both platforms: expected one %r under %s" % (need, cond))
 
 # (7b) #730: the Allow text names System Settings on macOS and plain Settings on iOS, and the
 # browser maps a denial through isDenied (the .waiting policy-denied case TvLinkCheck runs).
@@ -4415,13 +4440,22 @@ with open("Dobby/Info.plist", "rb") as f:
     usage = plistlib.load(f).get("NSCameraUsageDescription")
 if usage != "Dobby uses the camera to scan the QR code on your TV, so this phone can send Settings to it.":
     fail248("Dobby/Info.plist must carry the one fixed NSCameraUsageDescription; got %r" % usage)
+# #731: the Mac app is not sandboxed but runs hardened, which blocks the camera without this key.
+with open("Dobby/DobbyMac.entitlements", "rb") as f:
+    mac_ent = plistlib.load(f)
+with open("project.yml") as f:
+    yml = f.read()
+if mac_ent != {"com.apple.security.device.camera": True} \
+        or yml.count('"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Dobby/DobbyMac.entitlements') != 1:
+    fail248("the Mac build must sign with Dobby/DobbyMac.entitlements, which holds only com.apple.security.device.camera")
 
 # (9)
 lines = [l.strip() for l in sheet.split("\n")]
 for need, n in [('private let queue = DispatchQueue(label: "tv-link.scan")', 1),
                 ("queue.async { [session] in session.startRunning() }", 1),
                 ("func stop() { queue.async { [session] in session.stopRunning() } }", 1),
-                ("static func dismantleUIViewController(_ camera: Camera, coordinator: ()) { camera.stop() }", 1)]:
+                ("static func dismantleUIViewController(_ camera: Camera, coordinator: ()) { camera.stop() }", 1),
+                ("static func dismantleNSViewController(_ camera: Camera, coordinator: ()) { camera.stop() }", 1)]:
     if lines.count(need) != n:
         fail248("the capture session must start and stop off main on its own queue, and stop on dismiss: "
                 "missing %r" % need)
@@ -4445,13 +4479,25 @@ if lines.count("} else if page != nil && !keyed {") != 1:
     fail248("the toolbar must offer Scan QR code only on an unkeyed page: expected one "
             "'} else if page != nil && !keyed {'")
 
+# (11) #731: the camera-denied note names the Mac's System Settings pane on macOS, Settings on iOS.
+mac_c = 'note = "Dobby cannot use the camera. Allow Camera for Dobby in System Settings > Privacy & Security > Camera."'
+ios_c = 'note = "Dobby cannot use the camera. Allow Camera for Dobby in Settings."'
+denied = [(t, c) for t, c in innermost if t.startswith('note = "Dobby cannot use the camera. Allow')]
+if denied != [(mac_c, "#if os(macOS)"), (ios_c, "#else")]:
+    fail248("the camera-denied note must say System Settings > Privacy & Security > Camera under #if os(macOS) "
+            "and Settings in the #else; got %r" % denied)
+req_at = sheet.index("guard await AVCaptureDevice.requestAccess(for: .video) else {")
+if [l.strip() for l in sheet[req_at:].split("\n")[1:7]] != ["#if os(macOS)", mac_c, "#else", ios_c, "#endif", "return"]:
+    fail248("a camera denial must set its platform note and return before scanning starts")
+
 print("PASS: Dobby/TvLink logs an OSStatus at most through its one Logger, interpolates a value only "
       "inside TvLink.url, and shows only literals, the TV's DNS-SD name and a literal-only note: no view "
       "or log carries the address, port, token or code (#237)")
 print("PASS: the scanned QR payload reaches only TvLink.keep and the settings key only TvLink.url, "
-      "the scanner and every scan affordance sit inside #if os(iOS), NSCameraUsageDescription is "
-      "the one fixed sentence, the capture session starts and stops off main, and a kept scan "
-      "leaves the camera, marks the page keyed and hides Scan (#248)")
+      "the scanner and every scan affordance sit inside #if os(iOS) || os(macOS) with one shared Camera, "
+      "NSCameraUsageDescription is the one fixed sentence and the Mac entitlements the camera, the "
+      "capture session starts and stops off main, a camera denial names each platform's Settings, and "
+      "a kept scan leaves the camera, marks the page keyed and hides Scan (#248, #731)")
 TVLINKGUARDPY
 
 # #727: a macOS sheet takes its content's ideal size, and the List, the code Form and the TV page's
