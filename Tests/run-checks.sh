@@ -4698,9 +4698,11 @@ with open("Dobby/Dobby.entitlements", "rb") as f:
         fail("the macOS sandbox needs com.apple.security.network.server for the share's listener")
 # (8) #739: the app is out of App Nap from start() to stop() (a seek is a new connection, so a hold
 # tied to the bodies would lapse between them), the idle-sleep hold is begun once with the first
-# body and ended with the last; the pump keeps up to four 4 MiB chunks handed over (every chunk a
-# complete send: an incomplete one is held back and stalled the body at 16 MiB), on a
-# userInitiated queue, and a body ends once. Ceiling: textual; MacShareCheck runs the bytes.
+# body and ended with the last; the pump reads 4 MiB chunks (every chunk a complete send: an
+# incomplete one is held back and stalled the body at 16 MiB), on a userInitiated queue, and a body
+# ends once. #742 bounds it: one send in flight, the next read only from that send's completion (under
+# a network content filter a second send in flight was reported taken early, the pump read the whole
+# file into memory and pinned the connection's thread). Ceiling: textual; MacShareCheck runs the bytes.
 def fail739(msg):
     sys.stderr.write("FAIL: %s (#739)\n" % msg)
     sys.exit(1)
@@ -4731,15 +4733,31 @@ if share.count("if streaming.count == 1 { awake(true) }") != 1 or share.count("s
     fail739("awake(true) with the first body only, awake(false) with the last body and in stop()")
 if 'DispatchQueue(label: "mac-share", qos: .userInitiated)' not in share:
     fail739("the server queue runs at .userInitiated")
-for want in ["private static let chunk = 4 << 20", "private static let window = 16 << 20",
-             "while !body.over, body.left > 0, body.sending + Self.chunk <= Self.window {",
+for want in ["private static let chunk = 4 << 20",
              "contentContext: last ? .finalMessage : .defaultMessage, isComplete: true,",
              "if error != nil || last { self.ended(connection, body) } else { self.pump(connection, body) }",
              "guard !body.over else { return }\n        body.over = true\n        try? body.handle.close()"]:
     if share.count(want) != 1:
-        fail739("the pipelined pump is missing %r" % want)
+        fail739("the pump is missing %r" % want)
 if share.count("handle.close()") != 1 or "isComplete: last" in share or "1 << 20" in share:
-    fail739("one handle close, in ended(); every chunk a complete send; no 1 MiB stop-and-wait pump")
+    fail739("one handle close, in ended(); every chunk a complete send; 4 MiB chunks")
+# #742: the bound. pump() reads one chunk and sends it once, with no loop and no window; it is called
+# again only from the head's and that chunk's completions (respond() and pump() itself).
+def fail742(msg):
+    sys.stderr.write("FAIL: %s (#742)\n" % msg)
+    sys.exit(1)
+pump = body_of("    private func pump(_ connection: NWConnection, _ body: Body) {")
+if pump.count("guard !body.over, body.left > 0 else { return }") != 1 or pump.count("upToCount:") != 1 \
+        or pump.count("connection.send(") != 1 or re.search(r"\b(while|for|repeat)\b", pump) \
+        or "Self.window" in share or "body.sending" in share:
+    fail742("pump() reads one chunk and hands over one send, no loop and no window of sends in flight")
+resp_at = share.index("    private func respond(_ connection: NWConnection, _ answer: MacShare.Answer) {")
+pump_at = share.index("    private func pump(_ connection: NWConnection, _ body: Body) {")
+spans = [(resp_at, resp_at + len(body_of(share[resp_at:share.index("{", resp_at) + 1]))), (pump_at, pump_at + len(pump))]
+calls = [m.start() for m in re.finditer(r"\bpump\(connection, body\)", share)]
+if len(calls) != 2 or not all(any(lo < c < hi for lo, hi in spans) for c in calls) \
+        or sum(1 for c in calls if spans[1][0] < c < spans[1][1]) != 1:
+    fail742("pump() is called again only from the head's completion in respond() and from its own send's completion")
 # (9) #741: the TV reads the Mac's address from the announce's connection, so every paired TV is
 # announced to again when the Mac's own network path changes (cable to Wi-Fi) and when a listener
 # comes up (a new port and key, and its DNS-SD name); the monitor goes with the server in apply().
@@ -4763,7 +4781,7 @@ if moved_body.count("guard let was = path, was != now else { return }\n        a
     fail741("a changed path clears the announced set and announces to the current TVs again")
 print("PASS: Dobby/MacShare is macOS-only, logs plain literals through its one Logger, has no string interpolation, "
       "reads the share key from its header only, and its service type and listener entitlement are declared (#709); "
-      "the listener holds off App Nap from start to stop and pipelines 4 MiB chunks in a 16 MiB window (#739); "
+      "the listener holds off App Nap from start to stop and streams 4 MiB chunks (#739) with one send in flight (#742); "
       "every TV is announced to again on a new listener and on a Mac network path change (#741)")
 MACSHAREGUARDPY
 

@@ -270,10 +270,12 @@ enum MacShare {
     }
 }
 
-/// The listener. One request per connection; a file body goes out in 4 MiB reads with up to four of
-/// them handed to the connection and not yet taken (#739: one 1 MiB send at a time let the pipe run
-/// dry between sends), so a slow reader still holds back the disk reads and a body never buffers
-/// past 16 MiB.
+/// The listener. One request per connection; a file body goes out in 4 MiB reads, one send handed to
+/// the connection at a time, the next read once that one is taken. #742: under a network content
+/// filter a second send in flight is reported taken before the reader has it, so a pipelined pump
+/// read the whole file into memory and pinned the connection's thread in the filter; with one send
+/// in flight the completion waits for the socket, so a slow reader holds back the disk reads and a
+/// body never buffers past one chunk.
 /// From start() to stop() the app is out of App Nap, so a backgrounded app answers a TV's next request
 /// (a seek is a new connection) at full speed; while any file body is in flight the Mac does not
 /// idle-sleep either (`awake(true)`), and that hold ends with the last body.
@@ -381,17 +383,14 @@ final class MacShareServer {
         }
     }
 
-    /// One file body in flight: the bytes not yet read, those handed to the connection and not yet
-    /// taken, and whether it is over (the handle closes once).
+    /// One file body in flight: the bytes not yet read and whether it is over (the handle closes once).
     private final class Body {
         let handle: FileHandle
         var left: UInt64
-        var sending = 0
         var over = false
         init(_ handle: FileHandle, _ left: UInt64) { self.handle = handle; self.left = left }
     }
     private static let chunk = 4 << 20
-    private static let window = 16 << 20
 
     private func respond(_ connection: NWConnection, _ answer: MacShare.Answer) {
         var handle: FileHandle?
@@ -415,23 +414,21 @@ final class MacShareServer {
                         completion: .contentProcessed { _ in connection.cancel() })
     }
 
-    /// Reads and hands over chunks until the window is full or the body is all read; every chunk taken
-    /// calls back in. The last chunk carries the final message and its completion ends the body. Every
-    /// send is complete: an incomplete one is held back by the connection and the body stalls.
+    /// Reads one chunk and hands it over; its completion reads the next. The last chunk carries the
+    /// final message and its completion ends the body. Every send is complete: an incomplete one is
+    /// held back by the connection and the body stalls. #742: never a second send in flight (a
+    /// network content filter reports queued sends taken early, and the pump ran unbounded).
     private func pump(_ connection: NWConnection, _ body: Body) {
-        while !body.over, body.left > 0, body.sending + Self.chunk <= Self.window {
-            guard let chunk = try? body.handle.read(upToCount: Int(min(body.left, UInt64(Self.chunk)))), !chunk.isEmpty else {
-                ended(connection, body); return
-            }
-            body.left -= UInt64(chunk.count)
-            body.sending += chunk.count
-            let last = body.left == 0
-            connection.send(content: chunk, contentContext: last ? .finalMessage : .defaultMessage, isComplete: true,
-                            completion: .contentProcessed { error in
-                body.sending -= chunk.count
-                if error != nil || last { self.ended(connection, body) } else { self.pump(connection, body) }
-            })
+        guard !body.over, body.left > 0 else { return }
+        guard let chunk = try? body.handle.read(upToCount: Int(min(body.left, UInt64(Self.chunk)))), !chunk.isEmpty else {
+            ended(connection, body); return
         }
+        body.left -= UInt64(chunk.count)
+        let last = body.left == 0
+        connection.send(content: chunk, contentContext: last ? .finalMessage : .defaultMessage, isComplete: true,
+                        completion: .contentProcessed { error in
+            if error != nil || last { self.ended(connection, body) } else { self.pump(connection, body) }
+        })
     }
 
     /// A file body is over: its last byte, a send error, a file that came up short, or stop().
