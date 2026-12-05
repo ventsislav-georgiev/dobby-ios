@@ -4443,7 +4443,7 @@ if link.count("if TvLinkBrowser.isDenied(state) { self?.failed = true }") != 1 \
 # (8)
 with open("Dobby/Info.plist", "rb") as f:
     usage = plistlib.load(f).get("NSCameraUsageDescription")
-if usage != "Dobby uses the camera to scan the QR code on your TV, so this phone can send Settings to it.":
+if usage != "Dobby uses the camera to scan the QR code on your TV, so this device can send Settings to it.":
     fail248("Dobby/Info.plist must carry the one fixed NSCameraUsageDescription; got %r" % usage)
 # #731: the Mac app is not sandboxed but runs hardened, which blocks the camera without this key.
 with open("Dobby/DobbyMac.entitlements", "rb") as f:
@@ -4529,7 +4529,7 @@ if not m or m.start() != stack_end or ".onAppear { browser.start() }" not in bod
          "idealHeight inside #if os(macOS)) right after it closes, or the Mac sheet opens empty")
 if len(re.findall(r"\.frame\(minWidth:", src)) != 1:
     fail("TvLinkSheet must carry exactly one sheet size, the macOS one on the NavigationStack")
-print("PASS: the Type on TV sheet has a macOS size on its NavigationStack, so every step shows (#727)")
+print("PASS: the Pair with a TV sheet has a macOS size on its NavigationStack, so every step shows (#727)")
 TVLINKMACSIZEPY
 
 # ---------------------------------------------------------------------------

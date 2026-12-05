@@ -70,7 +70,7 @@
 	<string>Dobby finds Dobby on your TV on the same network, so you can type on it from this device.</string>
 	<!-- #248 Type on TV: the in-app scan of the QR the TV's Settings guide shows (iOS; macOS since #731). -->
 	<key>NSCameraUsageDescription</key>
-	<string>Dobby uses the camera to scan the QR code on your TV, so this phone can send Settings to it.</string>
+	<string>Dobby uses the camera to scan the QR code on your TV, so this device can send Settings to it.</string>
 	<!-- #237 Type on TV: the service type the TV advertises while Dobby is in front on it.
 	     #709: the Mac share's own type, advertised by the macOS app while sharing is on. -->
 	<key>NSBonjourServices</key>
