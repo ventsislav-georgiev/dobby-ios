@@ -4415,10 +4415,15 @@ for need in direct:
 pairs = [("typealias TvLinkScanBase = UIViewController", "#if os(iOS)"),
          ("typealias TvLinkScanBase = NSViewController", "#else"),
          ("extension TvLinkScanner: UIViewControllerRepresentable {", "#if os(iOS)"),
-         ("extension TvLinkScanner: NSViewControllerRepresentable {", "#else")]
+         ("extension TvLinkScanner: NSViewControllerRepresentable {", "#else"),
+         ("func makeUIViewController(context: Context) -> Camera { Camera(found: found) }", "#if os(iOS)"),
+         ("func makeNSViewController(context: Context) -> Camera { Camera(found: found) }", "#else")]
 for need, cond in pairs:
     if [c for t, c in innermost if t == need] != [cond]:
-        fail248("the Camera serves both platforms: expected one %r under %s" % (need, cond))
+        fail248("the Camera serves both platforms and hands its read to the sheet's found: expected one %r under %s"
+                % (need, cond))
+if sheet.count("Camera(found:") != 2:
+    fail248("a Camera is built somewhere other than the two representables")
 
 # (7b) #730: the Allow text names System Settings on macOS and plain Settings on iOS, and the
 # browser maps a denial through isDenied (the .waiting policy-denied case TvLinkCheck runs).
