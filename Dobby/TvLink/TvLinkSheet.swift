@@ -147,7 +147,7 @@ struct TvLinkSheet: View {
                 keyed = key != nil
                 page = TvLink.url(address, token: token, key: key)
             } else {
-                note = "The TV forgot this phone. Enter a new code."
+                note = "The TV forgot this device. Enter a new code."
                 askCode = true
             }
         }
