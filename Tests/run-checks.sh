@@ -5000,8 +5000,9 @@ print("PASS: WebBridge acknowledges voice commands only on the page's true answe
 VOICEACKPY
 
 # #720: KSPlayer hides the window's title bar container during windowed play and a player closed
-# mid-play left it hidden; a full screen entered so kept the menu bar up. The restore uses KSPlayer's
-# exact view path, runs when the player view goes, and on every full-screen entry from app start.
+# mid-play left it hidden. The restore uses KSPlayer's exact view path, runs when the player view
+# goes, and on every full-screen entry (will-enter only) from app start. Round 2: the strip stayed in
+# full screen because the window never asked for .autoHideToolbar; the root view asks for .onHover.
 python3 - <<'FULLSCREENTITLEBARPY'
 import sys
 sys.path.insert(0, "Tests")
@@ -5019,14 +5020,32 @@ dismantle = view[view.index("static func dismantleNSView(_ nsView: NSView, coord
 dismantle = dismantle[:dismantle.index("\n    }\n")]
 if "win?.dobbyShowTitlebar()" not in dismantle:
     fail("WindowAccessor.dismantleNSView must give the browse window its title bar back")
-for note in ("NSWindow.willEnterFullScreenNotification", "NSWindow.didEnterFullScreenNotification"):
-    if note not in view:
-        fail("dobbyShowTitlebarInFullScreen must observe %s" % note)
+if view.count("NSWindow.willEnterFullScreenNotification") != 1:
+    fail("dobbyShowTitlebarInFullScreen must observe NSWindow.willEnterFullScreenNotification once")
+if "didEnterFullScreenNotification" in view:
+    fail("nothing may touch the title bar after the full-screen transition: AppKit owns its auto-hide")
+# Round 2: SwiftUI's window controller leaves .autoHideToolbar out of the full-screen presentation
+# options unless the root view asks for .onHover, so the strip stayed over the page. Producer: the
+# extension's exact body, behind the macOS 15 check. Consumer: called on the WindowGroup's root view,
+# in the macOS branch, right after its ignoresSafeArea.
+prod = app[app.index("    @ViewBuilder func dobbyFullScreenTitlebarOnHover() -> some View {\n"):]
+prod = prod[:prod.index("\n    }\n")]
+if ("        if #available(macOS 15.0, *) {\n            windowToolbarFullScreenVisibility(.onHover)\n"
+        "        } else {\n            self\n        }") not in prod:
+    fail("dobbyFullScreenTitlebarOnHover must apply windowToolbarFullScreenVisibility(.onHover) on macOS 15+")
+if app.count("windowToolbarFullScreenVisibility(") != 1 or app.count(".dobbyFullScreenTitlebarOnHover()") != 1:
+    fail("exactly one full-screen title bar visibility setting and one call site")
+group = app[app.index("        WindowGroup {\n"):]
+group = group[:group.index("\n        }\n")]
+if ("                .ignoresSafeArea()\n                #if os(macOS)\n"
+        "                .dobbyFullScreenTitlebarOnHover()\n                #endif\n") not in group:
+    fail("the WindowGroup root view must call dobbyFullScreenTitlebarOnHover() in its macOS branch")
 if "(note.object as? NSWindow)?.dobbyShowTitlebar()" not in view:
     fail("the full-screen observer must unhide the title bar of the window entering full screen")
 init = app[app.index("    init() {"):]
 init = init[:init.index("\n    }\n")]
 if init.count("NSWindow.dobbyShowTitlebarInFullScreen()") != 1:
     fail("DobbyApp.init (macOS) must install the full-screen title bar observer once")
-print("PASS: the title bar KSPlayer hides comes back when the player goes and on every full-screen entry (#720)")
+print("PASS: the title bar KSPlayer hides comes back when the player goes and on every full-screen entry, "
+      "and in full screen it auto-hides with the menu bar (#720)")
 FULLSCREENTITLEBARPY

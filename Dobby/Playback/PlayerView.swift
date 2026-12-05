@@ -428,12 +428,13 @@ extension NSWindow {
     }
 
     /// #720: every way into full screen (green button, View menu, the player's F and double-click)
-    /// starts with the title bar shown, so the menu bar and title bar auto-hide together.
+    /// starts with the title bar shown, so it is there when the pointer reveals it. Only on WILL enter:
+    /// once in full screen AppKit owns the strip's auto-hide (DobbyApp.dobbyFullScreenTitlebarOnHover)
+    /// and KSPlayer leaves it alone, so nothing here touches it after the transition.
     static func dobbyShowTitlebarInFullScreen() {
-        for name in [NSWindow.willEnterFullScreenNotification, NSWindow.didEnterFullScreenNotification] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
-                MainActor.assumeIsolated { (note.object as? NSWindow)?.dobbyShowTitlebar() }
-            }
+        NotificationCenter.default.addObserver(forName: NSWindow.willEnterFullScreenNotification,
+                                               object: nil, queue: .main) { note in
+            MainActor.assumeIsolated { (note.object as? NSWindow)?.dobbyShowTitlebar() }
         }
     }
 }
