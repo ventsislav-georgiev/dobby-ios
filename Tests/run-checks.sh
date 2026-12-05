@@ -118,6 +118,7 @@ reads = {
                               '    with open(os.path.join(pub, "js", n), encoding="utf-8") as f:']),
     "TVLINKGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
                       ['with open("Dobby/Info.plist", "rb") as f:']),
+    "TVLINKMACSIZEPY": ([SW], ['src = strip_swift(open(path).read(), path)'], []),
     "MACSHAREGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
                         ['with open("Dobby/Info.plist", "rb") as f:', 'with open("Dobby/Dobby.entitlements", "rb") as f:']),
     "DECODERESETPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
@@ -4437,6 +4438,34 @@ print("PASS: the scanned QR payload reaches only TvLink.keep and the settings ke
       "the one fixed sentence, the capture session starts and stops off main, and a kept scan "
       "leaves the camera, marks the page keyed and hides Scan (#248)")
 TVLINKGUARDPY
+
+# #727: a macOS sheet takes its content's ideal size, and the List, the code Form and the TV page's
+# web view have none, so the Mac sheet showed only its title and Done. The size sits on the
+# NavigationStack itself (every step inherits it), with a minimum height, inside #if os(macOS)
+# so iOS keeps its full-height sheet. Ceiling: textual; it cannot see the rendered height.
+python3 - <<'TVLINKMACSIZEPY'
+import re
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+path = "Dobby/TvLink/TvLinkSheet.swift"
+src = strip_swift(open(path).read(), path)
+def fail(msg):
+    sys.stderr.write("FAIL: %s (#727)\n" % msg)
+    sys.exit(1)
+size = re.compile(r"\n        #if os\(macOS\)\n        \.frame\(minWidth: [1-9]\d{2}, idealWidth: [1-9]\d{2}, "
+                  r"minHeight: [1-9]\d{2}, idealHeight: [1-9]\d{2}\)\n        #endif\n")
+body = src[src.index("    var body: some View {\n        NavigationStack {\n"):]
+body = body[:body.index("\n    }\n")]
+stack_end = body.index("\n        }\n") + len("\n        }")
+m = size.search(body)
+if not m or m.start() != stack_end or ".onAppear { browser.start() }" not in body[m.end():]:
+    fail("TvLinkSheet.body must size the NavigationStack on macOS (minWidth, idealWidth, minHeight, "
+         "idealHeight inside #if os(macOS)) right after it closes, or the Mac sheet opens empty")
+if len(re.findall(r"\.frame\(minWidth:", src)) != 1:
+    fail("TvLinkSheet must carry exactly one sheet size, the macOS one on the NavigationStack")
+print("PASS: the Type on TV sheet has a macOS size on its NavigationStack, so every step shows (#727)")
+TVLINKMACSIZEPY
 
 # ---------------------------------------------------------------------------
 # #709 Mac share. MacShareCheck runs the Range math (closed, open-ended, suffix, invalid and

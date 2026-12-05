@@ -43,6 +43,11 @@ struct TvLinkSheet: View {
                     #endif
                 }
         }
+        #if os(macOS)
+        // #727: a macOS sheet takes its content's ideal size, and a List, a Form and a web view
+        // have none, so every step collapsed to zero height under the title. One size for all.
+        .frame(minWidth: 420, idealWidth: 480, minHeight: 360, idealHeight: 560)
+        #endif
         .onAppear { browser.start() }
         .onDisappear { browser.stop() }
     }
