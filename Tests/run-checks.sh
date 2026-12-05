@@ -4696,8 +4696,36 @@ if 'static let serviceType = "_dobby-share._tcp"' not in share or "_dobby-share.
 with open("Dobby/Dobby.entitlements", "rb") as f:
     if plistlib.load(f).get("com.apple.security.network.server") is not True:
         fail("the macOS sandbox needs com.apple.security.network.server for the share's listener")
+# (8) #739: while a file body streams the app is out of App Nap, not only kept from idle sleep, and
+# the hold is begun once and ended with the last body; the pump keeps up to four 4 MiB chunks handed
+# over (every chunk a complete send: an incomplete one is held back and stalled the body at 16 MiB),
+# on a userInitiated queue, and a body ends once. Ceiling: textual; MacShareCheck runs the bytes.
+def fail739(msg):
+    sys.stderr.write("FAIL: %s (#739)\n" % msg)
+    sys.exit(1)
+begin = "activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],"
+if share.count("beginActivity(") != 1 or share.count(begin) != 1 or share.count("ProcessInfo.processInfo.endActivity(held)") != 1:
+    fail739("holdAwake must begin one .userInitiated + .idleSystemSleepDisabled activity and end it")
+if share.index("if on, activity == nil {") > share.index(begin) or share.index(begin) > share.index("} else if !on, let held = activity {") \
+        or share.index("} else if !on, let held = activity {") > share.index("ProcessInfo.processInfo.endActivity(held)"):
+    fail739("holdAwake begins only when none is held and ends the held one")
+if share.count("if streaming.count == 1 { awake(true) }") != 1 or share.count("streaming.isEmpty { awake(false) }") != 1 \
+        or share.count("if !cut.isEmpty { self.awake(false) }") != 1 or len(re.findall(r"\bawake\((true|false)\)", share)) != 3:
+    fail739("awake(true) with the first body only, awake(false) with the last body and in stop()")
+if 'DispatchQueue(label: "mac-share", qos: .userInitiated)' not in share:
+    fail739("the server queue runs at .userInitiated")
+for want in ["private static let chunk = 4 << 20", "private static let window = 16 << 20",
+             "while !body.over, body.left > 0, body.sending + Self.chunk <= Self.window {",
+             "contentContext: last ? .finalMessage : .defaultMessage, isComplete: true,",
+             "if error != nil || last { self.ended(connection, body) } else { self.pump(connection, body) }",
+             "guard !body.over else { return }\n        body.over = true\n        try? body.handle.close()"]:
+    if share.count(want) != 1:
+        fail739("the pipelined pump is missing %r" % want)
+if share.count("handle.close()") != 1 or "isComplete: last" in share or "1 << 20" in share:
+    fail739("one handle close, in ended(); every chunk a complete send; no 1 MiB stop-and-wait pump")
 print("PASS: Dobby/MacShare is macOS-only, logs plain literals through its one Logger, has no string interpolation, "
-      "reads the share key from its header only, and its service type and listener entitlement are declared (#709)")
+      "reads the share key from its header only, and its service type and listener entitlement are declared (#709); "
+      "streaming holds off App Nap and pipelines 4 MiB chunks in a 16 MiB window (#739)")
 MACSHAREGUARDPY
 
 # #509: altool takes the first APPL Info.plist in the ipa for the app, and the stdlib module

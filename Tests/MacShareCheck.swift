@@ -16,6 +16,7 @@ enum MacShareCheck {
             ("fileAnswersCarryRangeHeaders", fileAnswersCarryRangeHeaders),
             ("nothingOutsideAListedFileIsServed", nothingOutsideAListedFileIsServed),
             ("theListenerServesRangesOverLoopback", theListenerServesRangesOverLoopback),
+            ("theListenerPipelinesBigBodiesExactly", theListenerPipelinesBigBodiesExactly),
             ("announcePostsPortAndKeyWithTheLinkToken", announcePostsPortAndKeyWithTheLinkToken),
         ]
         let only = Set(CommandLine.arguments.dropFirst())
@@ -239,6 +240,43 @@ enum MacShareCheck {
         Thread.sleep(forTimeInterval: 0.2)
         check(holds as? [Bool] == [true, false, true, false],
               "the Mac is held awake around each file body only, never for HEAD, a refusal or the listing")
+        server.stop()
+    }
+
+    /// #739: a body of several 4 MiB chunks, past the 16 MiB window, goes out byte-exact whole, as
+    /// a closed range across chunk edges and as an open-ended range, with one awake hold per body.
+    static func theListenerPipelinesBigBodiesExactly() {
+        let fm = FileManager.default
+        let big = scratch.appendingPathComponent("Big", isDirectory: true)
+        try? fm.createDirectory(at: big.appendingPathComponent("m"), withIntermediateDirectories: true)
+        var bytes = Data(count: 21 << 20 + 3)
+        bytes.withUnsafeMutableBytes { raw in for i in 0..<raw.count { raw[i] = UInt8(truncatingIfNeeded: i &* 7 &+ i >> 13) } }
+        fm.createFile(atPath: big.appendingPathComponent("m/video.mkv").path, contents: bytes)
+        let entry: [String: Any] = ["videoId": "m", "kind": "video", "title": "Big", "subs": [], "bytes": 0, "total": 0,
+                                    "status": "complete", "path": "/old/container/Documents/Offline/m/video.mkv"]
+        fm.createFile(atPath: big.appendingPathComponent("index.json").path, contents: try! JSONSerialization.data(withJSONObject: ["m": entry]))
+        let holds = NSMutableArray()
+        let server = MacShareServer(root: big, key: key, advertise: false, awake: { holds.add($0) })
+        let up = DispatchSemaphore(value: 0)
+        var port: UInt16 = 0
+        server.ready = { p, _ in port = p; up.signal() }
+        do { try server.start() } catch { check(false, "the listener starts") }
+        check(up.wait(timeout: .now() + 5) == .success && port > 0, "the listener comes up")
+        func get(_ range: String?) -> (Int, Data, HTTPURLResponse?) {
+            var r = URLRequest(url: URL(string: "http://127.0.0.1:" + String(port) + "/v1/share/file/m/video.mkv")!)
+            r.setValue(key, forHTTPHeaderField: "X-Dobby-Share")
+            if let range { r.setValue(range, forHTTPHeaderField: "Range") }
+            return fetch(r)
+        }
+        let (s1, b1, _) = get(nil)
+        check(s1 == 200 && b1 == bytes, "a whole big body is byte-exact")
+        let (s2, b2, h2) = get("bytes=4194300-17825797")
+        check(s2 == 206 && b2 == bytes[4194300...17825797] && h2?.value(forHTTPHeaderField: "Content-Length") == "13631498",
+              "a closed range across chunk edges is byte-exact")
+        let (s3, b3, _) = get("bytes=16777217-")
+        check(s3 == 206 && b3 == bytes[16777217...], "an open-ended range runs byte-exact to the end")
+        Thread.sleep(forTimeInterval: 0.2)
+        check(holds as? [Bool] == [true, false, true, false, true, false], "one awake hold per big body, each ended")
         server.stop()
     }
 
