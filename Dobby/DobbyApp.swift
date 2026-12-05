@@ -13,6 +13,7 @@ struct DobbyApp: App {
     init() {
         Updater.shared.start()
         MacShareHost.shared.start()
+        NSWindow.dobbyShowTitlebarInFullScreen()   // #720 (PlayerView.swift)
     }
     #endif
 

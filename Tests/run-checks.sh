@@ -118,6 +118,7 @@ reads = {
                               '    with open(os.path.join(pub, "js", n), encoding="utf-8") as f:']),
     "TVLINKGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
                       ['with open("Dobby/Info.plist", "rb") as f:']),
+    "TVLINKMACSIZEPY": ([SW], ['src = strip_swift(open(path).read(), path)'], []),
     "MACSHAREGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
                         ['with open("Dobby/Info.plist", "rb") as f:', 'with open("Dobby/Dobby.entitlements", "rb") as f:']),
     "DECODERESETPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
@@ -127,6 +128,7 @@ reads = {
     "REMOTEWIRINGPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "SUBTITLEMODEWIRINGPY": ([SW], ['src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")'], []),
     "BACKGROUNDVIDEOWIRINGPY": ([SW], ['src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")'], []),
+    "FULLSCREENTITLEBARPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "SHARELINKPY": ([SW], ['link = strip_swift(open("Shared/YouTubeLink.swift").read(), "YouTubeLink.swift")',
                            'share = strip_swift(open("DobbyShare/ShareViewController.swift").read(), "ShareViewController.swift")',
                            'app = strip_swift(open("Dobby/DobbyApp.swift").read(), "DobbyApp.swift")'],
@@ -3755,7 +3757,7 @@ defined_once("piEnabledBridge", "12-service-worker-offline.js",
 defined_once("getPiEnabled", "12-service-worker-offline.js",
              "function getPiEnabled() {\n  var bridge = piEnabledBridge();\n  if (!bridge) return true;\n"
              "  try { return bridge.piEnabled() === true; } catch (e) { return true; }\n}")
-defined_once("playStreamUrl", "21-android-tv.js", "async function playStreamUrl(url, here) {")
+defined_once("playStreamUrl", "21-android-tv.js", "async function playStreamUrl(url, here, extra) {")
 defined_once("deviceHubRoutePlay", "14-settings.js",
              "  const n = hubRemoteNextTo;\n  hubRemoteNextTo = null;\n"
              "  const cur = window._currentVideoId || {};\n"
@@ -3766,7 +3768,7 @@ defined_once("deviceHubPortableUrl", "14-settings.js",
              "  if (typeof url !== 'string' || !/^https?:\\/\\//i.test(url) || isOfflineVideoUrl(url)) return false;")
 
 text = texts["21-android-tv.js"]
-start = text.index("\nasync function playStreamUrl(url, here) {\n") + 1
+start = text.index("\nasync function playStreamUrl(url, here, extra) {\n") + 1
 end = text.find("\n}\n", start)
 body = text[start:end].split("\n")
 GUARD = ["  if (isOfflineVideoUrl(url) && isDobbyWrapper() && !getPiEnabled()) {",
@@ -4437,6 +4439,34 @@ print("PASS: the scanned QR payload reaches only TvLink.keep and the settings ke
       "leaves the camera, marks the page keyed and hides Scan (#248)")
 TVLINKGUARDPY
 
+# #727: a macOS sheet takes its content's ideal size, and the List, the code Form and the TV page's
+# web view have none, so the Mac sheet showed only its title and Done. The size sits on the
+# NavigationStack itself (every step inherits it), with a minimum height, inside #if os(macOS)
+# so iOS keeps its full-height sheet. Ceiling: textual; it cannot see the rendered height.
+python3 - <<'TVLINKMACSIZEPY'
+import re
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+path = "Dobby/TvLink/TvLinkSheet.swift"
+src = strip_swift(open(path).read(), path)
+def fail(msg):
+    sys.stderr.write("FAIL: %s (#727)\n" % msg)
+    sys.exit(1)
+size = re.compile(r"\n        #if os\(macOS\)\n        \.frame\(minWidth: [1-9]\d{2}, idealWidth: [1-9]\d{2}, "
+                  r"minHeight: [1-9]\d{2}, idealHeight: [1-9]\d{2}\)\n        #endif\n")
+body = src[src.index("    var body: some View {\n        NavigationStack {\n"):]
+body = body[:body.index("\n    }\n")]
+stack_end = body.index("\n        }\n") + len("\n        }")
+m = size.search(body)
+if not m or m.start() != stack_end or ".onAppear { browser.start() }" not in body[m.end():]:
+    fail("TvLinkSheet.body must size the NavigationStack on macOS (minWidth, idealWidth, minHeight, "
+         "idealHeight inside #if os(macOS)) right after it closes, or the Mac sheet opens empty")
+if len(re.findall(r"\.frame\(minWidth:", src)) != 1:
+    fail("TvLinkSheet must carry exactly one sheet size, the macOS one on the NavigationStack")
+print("PASS: the Type on TV sheet has a macOS size on its NavigationStack, so every step shows (#727)")
+TVLINKMACSIZEPY
+
 # ---------------------------------------------------------------------------
 # #709 Mac share. MacShareCheck runs the Range math (closed, open-ended, suffix, invalid and
 # unsatisfiable ranges), the head parser, the key check (header only, before the route), the listing
@@ -4832,3 +4862,35 @@ if "    private var deliver: Deliver?\n" not in queue or queue.count("var delive
 print("PASS: WebBridge acknowledges voice commands only on the page's true answer, commandsReady (DOMContentLoaded) goes through "
       "VoiceCommandQueue.ready, and every shell load and WebContent death call pageGone first (#695)")
 VOICEACKPY
+
+# #720: KSPlayer hides the window's title bar container during windowed play and a player closed
+# mid-play left it hidden; a full screen entered so kept the menu bar up. The restore uses KSPlayer's
+# exact view path, runs when the player view goes, and on every full-screen entry from app start.
+python3 - <<'FULLSCREENTITLEBARPY'
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+src = {}
+for path in ("Dobby/Playback/PlayerView.swift", "Dobby/DobbyApp.swift"):
+    src[path] = strip_swift(open(path).read(), path)
+def fail(msg):
+    sys.stderr.write("FAIL: %s (#720)\n" % msg)
+    sys.exit(1)
+view, app = src["Dobby/Playback/PlayerView.swift"], src["Dobby/DobbyApp.swift"]
+if view.count("        standardWindowButton(.closeButton)?.superview?.superview?.isHidden = false\n") != 1:
+    fail("dobbyShowTitlebar must unhide KSPlayer's exact view: the close button's grandparent")
+dismantle = view[view.index("static func dismantleNSView(_ nsView: NSView, coordinator: ()) {"):]
+dismantle = dismantle[:dismantle.index("\n    }\n")]
+if "win?.dobbyShowTitlebar()" not in dismantle:
+    fail("WindowAccessor.dismantleNSView must give the browse window its title bar back")
+for note in ("NSWindow.willEnterFullScreenNotification", "NSWindow.didEnterFullScreenNotification"):
+    if note not in view:
+        fail("dobbyShowTitlebarInFullScreen must observe %s" % note)
+if "(note.object as? NSWindow)?.dobbyShowTitlebar()" not in view:
+    fail("the full-screen observer must unhide the title bar of the window entering full screen")
+init = app[app.index("    init() {"):]
+init = init[:init.index("\n    }\n")]
+if init.count("NSWindow.dobbyShowTitlebarInFullScreen()") != 1:
+    fail("DobbyApp.init (macOS) must install the full-screen title bar observer once")
+print("PASS: the title bar KSPlayer hides comes back when the player goes and on every full-screen entry (#720)")
+FULLSCREENTITLEBARPY

@@ -411,7 +411,30 @@ private struct WindowAccessor: NSViewRepresentable {
         // Clear KSPlayer's 16:9 lock so the web-browsing window can be freely zoomed
         // again. resizeIncrements clears the aspect constraint (mutually exclusive);
         // aspectRatio = (0,0) is degenerate and crashes a later resize.
-        DispatchQueue.main.async { win?.resizeIncrements = NSSize(width: 1, height: 1) }
+        DispatchQueue.main.async {
+            win?.resizeIncrements = NSSize(width: 1, height: 1)
+            win?.dobbyShowTitlebar()   // #720: the browse window gets its title bar back
+        }
+    }
+}
+
+extension NSWindow {
+    /// #720: KSPlayer hides the title bar container (the close button's grandparent) whenever its
+    /// mask hides during windowed play, and only shows it again on a later player state, so a player
+    /// closed mid-play left it hidden. A full screen entered with it hidden kept the menu bar on
+    /// screen instead of auto-hiding. Same view path as KSPlayer's, so this undoes exactly that.
+    func dobbyShowTitlebar() {
+        standardWindowButton(.closeButton)?.superview?.superview?.isHidden = false
+    }
+
+    /// #720: every way into full screen (green button, View menu, the player's F and double-click)
+    /// starts with the title bar shown, so the menu bar and title bar auto-hide together.
+    static func dobbyShowTitlebarInFullScreen() {
+        for name in [NSWindow.willEnterFullScreenNotification, NSWindow.didEnterFullScreenNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+                MainActor.assumeIsolated { (note.object as? NSWindow)?.dobbyShowTitlebar() }
+            }
+        }
     }
 }
 #endif
