@@ -127,6 +127,7 @@ reads = {
     "REMOTEWIRINGPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "SUBTITLEMODEWIRINGPY": ([SW], ['src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")'], []),
     "BACKGROUNDVIDEOWIRINGPY": ([SW], ['src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")'], []),
+    "FULLSCREENTITLEBARPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "SHARELINKPY": ([SW], ['link = strip_swift(open("Shared/YouTubeLink.swift").read(), "YouTubeLink.swift")',
                            'share = strip_swift(open("DobbyShare/ShareViewController.swift").read(), "ShareViewController.swift")',
                            'app = strip_swift(open("Dobby/DobbyApp.swift").read(), "DobbyApp.swift")'],
@@ -3755,7 +3756,7 @@ defined_once("piEnabledBridge", "12-service-worker-offline.js",
 defined_once("getPiEnabled", "12-service-worker-offline.js",
              "function getPiEnabled() {\n  var bridge = piEnabledBridge();\n  if (!bridge) return true;\n"
              "  try { return bridge.piEnabled() === true; } catch (e) { return true; }\n}")
-defined_once("playStreamUrl", "21-android-tv.js", "async function playStreamUrl(url, here) {")
+defined_once("playStreamUrl", "21-android-tv.js", "async function playStreamUrl(url, here, extra) {")
 defined_once("deviceHubRoutePlay", "14-settings.js",
              "  const n = hubRemoteNextTo;\n  hubRemoteNextTo = null;\n"
              "  const cur = window._currentVideoId || {};\n"
@@ -3766,7 +3767,7 @@ defined_once("deviceHubPortableUrl", "14-settings.js",
              "  if (typeof url !== 'string' || !/^https?:\\/\\//i.test(url) || isOfflineVideoUrl(url)) return false;")
 
 text = texts["21-android-tv.js"]
-start = text.index("\nasync function playStreamUrl(url, here) {\n") + 1
+start = text.index("\nasync function playStreamUrl(url, here, extra) {\n") + 1
 end = text.find("\n}\n", start)
 body = text[start:end].split("\n")
 GUARD = ["  if (isOfflineVideoUrl(url) && isDobbyWrapper() && !getPiEnabled()) {",
@@ -4832,3 +4833,35 @@ if "    private var deliver: Deliver?\n" not in queue or queue.count("var delive
 print("PASS: WebBridge acknowledges voice commands only on the page's true answer, commandsReady (DOMContentLoaded) goes through "
       "VoiceCommandQueue.ready, and every shell load and WebContent death call pageGone first (#695)")
 VOICEACKPY
+
+# #720: KSPlayer hides the window's title bar container during windowed play and a player closed
+# mid-play left it hidden; a full screen entered so kept the menu bar up. The restore uses KSPlayer's
+# exact view path, runs when the player view goes, and on every full-screen entry from app start.
+python3 - <<'FULLSCREENTITLEBARPY'
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+src = {}
+for path in ("Dobby/Playback/PlayerView.swift", "Dobby/DobbyApp.swift"):
+    src[path] = strip_swift(open(path).read(), path)
+def fail(msg):
+    sys.stderr.write("FAIL: %s (#720)\n" % msg)
+    sys.exit(1)
+view, app = src["Dobby/Playback/PlayerView.swift"], src["Dobby/DobbyApp.swift"]
+if view.count("        standardWindowButton(.closeButton)?.superview?.superview?.isHidden = false\n") != 1:
+    fail("dobbyShowTitlebar must unhide KSPlayer's exact view: the close button's grandparent")
+dismantle = view[view.index("static func dismantleNSView(_ nsView: NSView, coordinator: ()) {"):]
+dismantle = dismantle[:dismantle.index("\n    }\n")]
+if "win?.dobbyShowTitlebar()" not in dismantle:
+    fail("WindowAccessor.dismantleNSView must give the browse window its title bar back")
+for note in ("NSWindow.willEnterFullScreenNotification", "NSWindow.didEnterFullScreenNotification"):
+    if note not in view:
+        fail("dobbyShowTitlebarInFullScreen must observe %s" % note)
+if "(note.object as? NSWindow)?.dobbyShowTitlebar()" not in view:
+    fail("the full-screen observer must unhide the title bar of the window entering full screen")
+init = app[app.index("    init() {"):]
+init = init[:init.index("\n    }\n")]
+if init.count("NSWindow.dobbyShowTitlebarInFullScreen()") != 1:
+    fail("DobbyApp.init (macOS) must install the full-screen title bar observer once")
+print("PASS: the title bar KSPlayer hides comes back when the player goes and on every full-screen entry (#720)")
+FULLSCREENTITLEBARPY
