@@ -7,8 +7,13 @@ struct DobbyApp: App {
     #if os(iOS)
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #else
+    /// #709: the menu toggle for sharing finished downloads with TVs (on until turned off).
+    @ObservedObject private var share = MacShareHost.shared
     /// #464: the DMG build's self-update; a no-op in a build without update settings.
-    init() { Updater.shared.start() }
+    init() {
+        Updater.shared.start()
+        MacShareHost.shared.start()
+    }
     #endif
 
     var body: some Scene {
@@ -35,6 +40,9 @@ struct DobbyApp: App {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { Updater.shared.checkForUpdates() }
                     .disabled(!Updater.shared.isOn)
+            }
+            CommandGroup(after: .appSettings) {
+                Toggle("Share Downloads with TVs", isOn: $share.on)
             }
         }
         #endif

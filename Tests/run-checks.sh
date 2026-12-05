@@ -118,6 +118,8 @@ reads = {
                               '    with open(os.path.join(pub, "js", n), encoding="utf-8") as f:']),
     "TVLINKGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
                       ['with open("Dobby/Info.plist", "rb") as f:']),
+    "MACSHAREGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
+                        ['with open("Dobby/Info.plist", "rb") as f:', 'with open("Dobby/Dobby.entitlements", "rb") as f:']),
     "DECODERESETPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "RENDERPROBEGATEPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "DISPLAYLINKRATEPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
@@ -4434,6 +4436,103 @@ print("PASS: the scanned QR payload reaches only TvLink.keep and the settings ke
       "the one fixed sentence, the capture session starts and stops off main, and a kept scan "
       "leaves the camera, marks the page keyed and hides Scan (#248)")
 TVLINKGUARDPY
+
+# ---------------------------------------------------------------------------
+# #709 Mac share. MacShareCheck runs the Range math (closed, open-ended, suffix, invalid and
+# unsatisfiable ranges), the head parser, the key check (header only, before the route), the listing
+# (complete videos with their file inside Offline/<id>/ only), the refusal of every path outside a
+# listed file (encoded and plain traversal, symlinks, unfinished, book, escaping stored paths), the
+# real listener on loopback (206 bytes, HEAD, 401, the awake hold around file bodies only) and the
+# announce against a stub TV.
+# ---------------------------------------------------------------------------
+OUTSHARE="$(mktemp -d)/mac-share-check"
+xcrun swiftc -o "$OUTSHARE" \
+  Dobby/AppConfig.swift Dobby/ServerAddresses.swift Dobby/Web/ApiSchemeHandler.swift Dobby/TvLink/TvLink.swift \
+  Dobby/Offline/OfflinePathAnchor.swift Dobby/MacShare/MacShare.swift Tests/MacShareCheck.swift
+"$OUTSHARE"
+
+# #709, the source guard, TvLink's rule for the share: nothing in Dobby/MacShare logs or shows an
+# address, port, share key or token. (1) the folder holds MacShare.swift only; (2) the whole file
+# sits inside #if os(macOS), and DobbyApp touches MacShareHost only in its macOS branch; (3) no
+# print-style call; (4) one Logger, the mac-share one, called only with a plain literal; (5) no
+# string interpolation at all (headers and paths are built by concatenation, the announce URL by
+# TvLink.url); (6) the key is read only from the X-Dobby-Share header, never from the target;
+# (7) Info.plist lists the service type and the entitlements allow the listener. Ceiling: textual.
+python3 - <<'MACSHAREGUARDPY'
+import glob
+import plistlib
+import re
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+
+def fail(msg):
+    sys.stderr.write("FAIL: %s (#709)\n" % msg)
+    sys.exit(1)
+
+paths = sorted(glob.glob("Dobby/MacShare/*.swift"))
+if paths != ["Dobby/MacShare/MacShare.swift"]:
+    fail("Dobby/MacShare is expected to hold MacShare.swift only, found %r; guard the new file too" % paths)
+src = {}
+for path in paths + ["Dobby/DobbyApp.swift"]:
+    src[path] = strip_swift(open(path).read(), path)
+share, app = src["Dobby/MacShare/MacShare.swift"], src["Dobby/DobbyApp.swift"]
+# (2)
+body = [l for l in share.split("\n") if l.strip()]
+if body[0] != "#if os(macOS)" or body[-1] != "#endif" or sum(l.startswith("#if") for l in body) != 1:
+    fail("MacShare.swift must sit whole inside one #if os(macOS)")
+stack, uses = [], 0
+for line in app.split("\n"):
+    t = line.strip()
+    if t.startswith("#if "):
+        stack.append(t[4:])
+    elif t == "#else":
+        stack[-1] = "not " + stack[-1]
+    elif t == "#endif":
+        stack.pop()
+    elif "MacShareHost" in t or "$share" in t:
+        uses += 1
+        if stack not in (["os(macOS)"], ["not os(iOS)"]):
+            fail("DobbyApp uses the Mac share outside its macOS branch: %r" % t)
+if uses < 3 or 'Toggle("Share Downloads with TVs", isOn: $share.on)' not in app:
+    fail("DobbyApp must start MacShareHost and carry its menu toggle (found %d uses)" % uses)
+# (3)
+printers = re.findall(r"(?<![\w.])(NSLog|NSLogv|print|debugPrint|dump|os_log|os_signpost|fputs|putchar)\s*\(", share)
+if printers:
+    fail("MacShare calls %s: it logs only through its Logger, plain literals" % sorted(set(printers)))
+# (4)
+decl = '    fileprivate static let log = Logger(subsystem: "eu.illegible.dobbyios", category: "mac-share")'
+if share.split("\n").count(decl) != 1 or share.count("Logger(") != 1:
+    fail("expected exactly one Logger, MacShare's mac-share one")
+refs = [m.start() for m in re.finditer(r"(?<![\w])log\b", share)]
+logs = 0
+for at in refs:
+    if share.startswith("log = Logger(", at):
+        continue
+    if not re.match(r'log\.(error|warning|notice|info|debug|fault)\("[^"\\]*"\)', share[at:]):
+        fail("a MacShare log reference that is not a plain literal: %r" % share[at:at + 60])
+    logs += 1
+if logs < 3:
+    fail("only %d log call(s) found in MacShare; the log scan is blind" % logs)
+# (5)
+if "\\(" in share:
+    fail("MacShare.swift has a string interpolation; build text by concatenation, the announce URL by TvLink.url")
+# (6)
+if share.count('request.headers["x-dobby-share"]') != 1 or re.search(r"URLComponents|queryItems", share):
+    fail("the share key is read only from the X-Dobby-Share header, once, and never from the query")
+if "let url = TvLink.url(at, path: \"/v1/share\")" not in share:
+    fail("the announce URL must come from TvLink.url")
+# (7)
+with open("Dobby/Info.plist", "rb") as f:
+    plist = plistlib.load(f)
+if 'static let serviceType = "_dobby-share._tcp"' not in share or "_dobby-share._tcp" not in plist.get("NSBonjourServices", []):
+    fail("Info.plist NSBonjourServices must list MacShare.serviceType")
+with open("Dobby/Dobby.entitlements", "rb") as f:
+    if plistlib.load(f).get("com.apple.security.network.server") is not True:
+        fail("the macOS sandbox needs com.apple.security.network.server for the share's listener")
+print("PASS: Dobby/MacShare is macOS-only, logs plain literals through its one Logger, has no string interpolation, "
+      "reads the share key from its header only, and its service type and listener entitlement are declared (#709)")
+MACSHAREGUARDPY
 
 # #509: altool takes the first APPL Info.plist in the ipa for the app, and the stdlib module
 # frameworks utils.sh builds were typed APPL by its template (every upload resolved
