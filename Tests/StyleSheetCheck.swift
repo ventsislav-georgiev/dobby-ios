@@ -76,7 +76,7 @@ enum StyleSheetCheck {
         let c = PlayerControls()
         let rows = c.styleSheetContent().rows
         check(rows.map(\.id) == ["size", "position", "background", "reset"], "rows: size, position, background, reset")
-        check(rows[0].label == "Font size: 5%" && rows[2].label == "Background: Solid", "rows show the current values")
+        check(rows[0].label == "Size: 5%" && rows[2].label == "Text background: Solid", "rows show the current values")
         rows[1].adjust?(1)
         check(c.subStyle.positionIndex == 2 && !c.closed, "right on Position steps it and keeps the sheet open")
         rows[1].action()
@@ -93,6 +93,56 @@ enum StyleSheetCheck {
         let u = S.imageRect(origin: .zero, imageSize: CGSize(width: 2000, height: 100),
                             canvas: .zero, view: CGSize(width: 1000, height: 500))
         check(u == CGRect(x: 0, y: 450, width: 1000, height: 50), "unknown canvas: bottom-centred, shrunk to fit")
+
+        // #717: picture subtitles follow Size and Position (Android PictureSubtitleLayout).
+        typealias Img = (origin: CGPoint, size: CGSize)
+        let cv = CGSize(width: 1000, height: 500), vw = CGSize(width: 1000, height: 500)
+        func rects(_ imgs: [Img], _ scale: CGFloat, _ offset: CGFloat) -> [CGRect] {
+            S.imageRects(imgs, canvas: cv, view: vw, scale: scale, offset: offset)
+        }
+        func near(_ a: CGRect, _ b: CGRect) -> Bool {
+            abs(a.minX - b.minX) < 0.01 && abs(a.minY - b.minY) < 0.01
+                && abs(a.width - b.width) < 0.01 && abs(a.height - b.height) < 0.01
+        }
+        let one: [Img] = [(CGPoint(x: 300, y: 400), CGSize(width: 400, height: 50))]
+        let base = S.imageRect(origin: one[0].origin, imageSize: one[0].size, canvas: cv, view: vw)
+        check(S().imageScale == 1 && S().imageOffset == 0, "default size and position: scale 1, offset 0")
+        check(rects(one, S().imageScale, S().imageOffset) == [base], "defaults draw the image exactly as authored")
+        check(abs(load(["dobby.subtitleSizeIndex": 6]).imageScale - 1.4) < 1e-9, "7 % over the 5 % default is scale 1.4")
+        check(abs(load(["dobby.subtitlePositionIndex": 3]).imageOffset - 0.10) < 1e-9, "+15 % over the +5 % default is offset 0.10")
+        check(load(["dobby.subtitlePositionIndex": 0]).imageOffset < 0, "Bottom moves the picture down")
+
+        // Scale 1.5 around the bottom centre (500, 450).
+        check(near(rects(one, 1.5, 0)[0], CGRect(x: 500 - 300, y: 450 - 75, width: 600, height: 75)),
+              "scale grows around the bottom centre")
+        check(near(rects(one, 0.5, 0)[0], CGRect(x: 500 - 100, y: 450 - 25, width: 200, height: 25)),
+              "scale shrinks around the bottom centre")
+
+        // A two-part group keeps its layout: every gap and size scales by the same factor.
+        let two: [Img] = [(CGPoint(x: 400, y: 300), CGSize(width: 200, height: 40)),
+                          (CGPoint(x: 300, y: 400), CGSize(width: 400, height: 50))]
+        let gb = two.map { S.imageRect(origin: $0.origin, imageSize: $0.size, canvas: cv, view: vw) }
+        let g = rects(two, 1.5, 0)
+        check(near(g[1], CGRect(x: 200, y: 375, width: 600, height: 75)), "the group's lower part scales around its bottom centre")
+        check(near(g[0], CGRect(x: 500 - 150, y: 450 - 1.5 * 150, width: 300, height: 60)), "the upper part keeps its place in the group")
+        check(abs((g[1].minY - g[0].maxY) - 1.5 * (gb[1].minY - gb[0].maxY)) < 0.01, "the gap between the parts scales with the group")
+
+        // Position: up by offset x view height, size untouched.
+        check(near(rects(one, 1, 0.1)[0], CGRect(x: 300, y: 400 - 50, width: 400, height: 50)), "offset 0.1 moves the image up 10 % of the view")
+
+        // Clamps: bottom (shifted back up), top (shifted back down), growth (stops at the view).
+        check(near(rects(one, 1, -0.2)[0], CGRect(x: 300, y: 450, width: 400, height: 50)), "pushed below the bottom is shifted back inside")
+        check(near(rects(one, 1, 2)[0], CGRect(x: 300, y: 0, width: 400, height: 50)), "pushed above the top is shifted back inside")
+        let wide: [Img] = [(CGPoint(x: 100, y: 400), CGSize(width: 800, height: 50))]
+        check(near(rects(wide, 3, 0)[0], CGRect(x: 0, y: 450 - 50 * 1.25, width: 1000, height: 62.5)), "growth stops at the view width")
+        let off: [Img] = [(CGPoint(x: 0, y: 400), CGSize(width: 400, height: 50))]
+        check(near(rects(off, 1, 0.05)[0], CGRect(x: 0, y: 375, width: 400, height: 50)), "left edge stays on screen")
+        let big: [Img] = [(CGPoint(x: 0, y: 0), CGSize(width: 1000, height: 500))]
+        check(rects(big, 2, 0) == rects(big, 1, 0), "a group already as big as the view is not grown")
+
+        // Text cues never reach imageRects; the settings leave text sizes where they were.
+        check(S().sizeFraction == 0.05 && S().positionFraction == 0.05 && S().backgroundOpacity == 1,
+              "text size, lift and background still read the settings directly")
         print("StyleSheetCheck: all checks passed")
     }
 }
