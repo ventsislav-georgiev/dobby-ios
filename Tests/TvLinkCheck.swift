@@ -24,6 +24,7 @@ enum TvLinkCheck {
             ("scannedTakesOnlyTheGuideQrShape", scannedTakesOnlyTheGuideQrShape),
             ("aScanMustMatchThePickedTv", aScanMustMatchThePickedTv),
             ("aScanKeepsTheTokenAndTheKey", aScanKeepsTheTokenAndTheKey),
+            ("localNetworkDenialIsDetected", localNetworkDenialIsDetected),
             ("codeIsSixAsciiDigits", codeIsSixAsciiDigits),
             ("thePageKeepsNothing", thePageKeepsNothing),
         ]
@@ -355,6 +356,15 @@ enum TvLinkCheck {
                                       readKey: store.readKey, saveKey: { _, _ in errSecInteractionNotAllowed }, dropKey: store.dropKey)
         check(TvLink.keep(payload, tv: "Dobby Fake TV", at: v4, store: saveRefused) == .kept(token: token, key: key),
               "a refused save still opens this page with the scan (the next open asks again)")
+    }
+
+    static func localNetworkDenialIsDetected() {
+        let denied = NWError.dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied))
+        check(TvLinkBrowser.isDenied(.waiting(denied)), "a policy-denied waiting state is a Local Network denial")
+        check(TvLinkBrowser.isDenied(.failed(.dns(-65537))), "a failed state is denied")
+        check(!TvLinkBrowser.isDenied(.waiting(.dns(-65537))), "another dns waiting error is not a denial")
+        check(!TvLinkBrowser.isDenied(.waiting(.posix(.ENETDOWN))), "a posix waiting error is not a denial")
+        check(!TvLinkBrowser.isDenied(.ready) && !TvLinkBrowser.isDenied(.setup), "ready and setup are not denied")
     }
 
     static func codeIsSixAsciiDigits() {
