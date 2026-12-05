@@ -274,8 +274,9 @@ enum MacShare {
 /// them handed to the connection and not yet taken (#739: one 1 MiB send at a time let the pipe run
 /// dry between sends), so a slow reader still holds back the disk reads and a body never buffers
 /// past 16 MiB.
-/// While any file body is in flight the Mac does not idle-sleep and the app is out of App Nap
-/// (`awake(true)`), and the hold ends with the last body.
+/// From start() to stop() the app is out of App Nap, so a backgrounded app answers a TV's next request
+/// (a seek is a new connection) at full speed; while any file body is in flight the Mac does not
+/// idle-sleep either (`awake(true)`), and that hold ends with the last body.
 final class MacShareServer {
     let key: String
     private let root: URL
@@ -283,6 +284,9 @@ final class MacShareServer {
     private let awake: (Bool) -> Void
     private let queue = DispatchQueue(label: "mac-share", qos: .userInitiated)
     private var listener: NWListener?
+    /// #739: App Nap off while the listener runs (throttled timers, I/O and CPU slowed a TV's start,
+    /// seeks and stream when the app sat in the background). Idle sleep stays allowed here.
+    private var napHold: NSObjectProtocol?
     /// The connections sending a file body; the Mac is held awake while this is not empty.
     private var streaming: [ObjectIdentifier: NWConnection] = [:]
     /// On the server's queue once the listener is up: its port, then the DNS-SD name when registered.
@@ -296,12 +300,9 @@ final class MacShareServer {
     }
 
     private static var activity: NSObjectProtocol?
-    /// #739: .userInitiated keeps a backgrounded app out of App Nap (throttled timers, I/O and CPU
-    /// stalled a TV's stream); .idleSystemSleepDisabled alone only keeps the Mac awake.
     static func holdAwake(_ on: Bool) {
         if on, activity == nil {
-            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],
-                                                             reason: "Sharing a download with a TV")
+            activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled], reason: "Sharing a download with a TV")
         } else if !on, let held = activity {
             ProcessInfo.processInfo.endActivity(held)
             activity = nil
@@ -328,12 +329,20 @@ final class MacShareServer {
         }
         listener.start(queue: queue)
         self.listener = listener
+        if napHold == nil {
+            napHold = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Sharing downloads with a TV")
+        }
     }
 
-    /// Stops listening and cuts every file body in flight, which ends the awake hold.
+    /// Stops listening and cuts every file body in flight, which ends the awake hold; App Nap may
+    /// come back.
     func stop() {
         listener?.cancel()
         listener = nil
+        if let held = napHold {
+            ProcessInfo.processInfo.endActivity(held)
+            napHold = nil
+        }
         queue.async {
             let cut = self.streaming.values
             self.streaming = [:]
