@@ -265,6 +265,18 @@ final class TvLinkBrowser: ObservableObject {
     @Published private(set) var failed = false
     private var browser: NWBrowser?
 
+    /// A browse that cannot run: `.failed`, or `.waiting` on a policy-denied DNS error, which is how
+    /// a refused Local Network permission arrives (TN3179).
+    static func isDenied(_ state: NWBrowser.State) -> Bool {
+        switch state {
+        case .failed: return true
+        case .waiting(let error):
+            if case .dns(let code) = error { return code == DNSServiceErrorType(kDNSServiceErr_PolicyDenied) }
+            return false
+        default: return false
+        }
+    }
+
     func start() {
         guard browser == nil else { return }
         let browser = NWBrowser(for: .bonjour(type: TvLink.serviceType, domain: nil), using: .tcp)
@@ -275,7 +287,8 @@ final class TvLinkBrowser: ObservableObject {
             }.sorted { $0.name < $1.name }
         }
         browser.stateUpdateHandler = { [weak self] state in
-            if case .failed = state { self?.failed = true }
+            if TvLinkBrowser.isDenied(state) { self?.failed = true }
+            else if case .ready = state { self?.failed = false }
         }
         browser.start(queue: .main)
         self.browser = browser

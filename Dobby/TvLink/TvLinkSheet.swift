@@ -105,8 +105,13 @@ struct TvLinkSheet: View {
                     Button(found.name) { Task { await open(found) } }
                 }
                 if browser.tvs.isEmpty {
+                    #if os(macOS)
+                    Text(browser.failed ? "Dobby cannot look for TVs. Allow Local Network for Dobby in System Settings > Privacy & Security."
+                                        : "Looking for Dobby on a TV. Open Dobby on the TV first.")
+                    #else
                     Text(browser.failed ? "Dobby cannot look for TVs. Allow Local Network for Dobby in Settings."
                                         : "Looking for Dobby on a TV. Open Dobby on the TV first.")
+                    #endif
                 }
                 if let note { Text(note) }
             }

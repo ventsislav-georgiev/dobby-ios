@@ -4395,6 +4395,21 @@ if sum(l.count('"Scan QR code"') for l in hits) != 2 or sum(l.count("scanning = 
     fail248("the scan pins are blind: expected the two Scan QR code buttons, one scanning = true and "
             "the TvLinkScanner struct inside #if os(iOS)")
 
+# (7b) #730: the Allow text names System Settings on macOS and plain Settings on iOS, and the
+# browser maps a denial through isDenied (the .waiting policy-denied case TvLinkCheck runs).
+mac_t = "Allow Local Network for Dobby in System Settings > Privacy & Security."
+ios_t = "Allow Local Network for Dobby in Settings."
+at = sheet.rfind("#if os(macOS)\n", 0, max(sheet.find(mac_t), 0))
+ed = sheet.find("#endif", at)
+branch = sheet[at:ed] if at >= 0 else ""
+if branch.count(mac_t) != 1 or "#else" not in branch or branch.index("#else") < branch.index(mac_t) \
+        or branch.count(ios_t) != 1 or branch.index(ios_t) < branch.index("#else"):
+    fail248("the Allow text must say System Settings under #if os(macOS) and Settings in the #else")
+if link.count("if TvLinkBrowser.isDenied(state) { self?.failed = true }") != 1 \
+        or link.count("else if case .ready = state { self?.failed = false }") != 1 \
+        or "case .waiting(let error):" not in link or "kDNSServiceErr_PolicyDenied" not in link:
+    fail248("TvLinkBrowser must set failed through isDenied (.failed and waiting-policy-denied) and clear it on .ready")
+
 # (8)
 with open("Dobby/Info.plist", "rb") as f:
     usage = plistlib.load(f).get("NSCameraUsageDescription")
