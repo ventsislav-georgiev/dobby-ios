@@ -102,6 +102,36 @@ struct SubtitleStyleSettings: Equatable {
     }
 }
 
+extension SubtitleStyleSettings {
+    /// Picture subtitles follow Size and Position like Android's PictureSubtitleLayout (#717): all
+    /// images shown at once scale together around the group's bottom centre by size over its
+    /// default, move up by position minus its default (screen fractions), never grow past the view
+    /// and shift back inside it. Only the rects change: the images are drawn as they are.
+    static func imageRects(_ images: [(origin: CGPoint, size: CGSize)], canvas: CGSize, view: CGSize,
+                           scale: CGFloat, offset: CGFloat) -> [CGRect] {
+        let rects = images.map { imageRect(origin: $0.origin, imageSize: $0.size, canvas: canvas, view: view) }
+        guard !rects.isEmpty, scale != 1 || offset != 0, view.width > 0, view.height > 0 else { return rects }
+        let g = rects.dropFirst().reduce(rects[0]) { $0.union($1) }
+        var k = scale
+        // A group already bigger than the view is left at its size.
+        if k > 1 { k = max(1, min(k, view.width / g.width, view.height / g.height)) }
+        let ax = g.midX, ay = g.maxY
+        let l = ax + (g.minX - ax) * k, r = ax + (g.maxX - ax) * k
+        let t = ay + (g.minY - ay) * k - offset * view.height, b = ay - offset * view.height
+        let dx = l < 0 ? -l : (r > view.width ? view.width - r : 0)
+        let dy = t < 0 ? -t : (b > view.height ? view.height - b : 0)
+        return rects.map {
+            CGRect(x: ax + ($0.minX - ax) * k + dx, y: ay + ($0.minY - ay) * k - offset * view.height + dy,
+                   width: $0.width * k, height: $0.height * k)
+        }
+    }
+
+    /// The size setting over its default (1 = as authored).
+    var imageScale: CGFloat { CGFloat(sizeFraction / Self.sizeFractions[SubtitleStyleSettings().sizeIndex]) }
+    /// The position setting minus its default, as a screen fraction (up is positive).
+    var imageOffset: CGFloat { CGFloat(positionFraction - Self.positionFractions[SubtitleStyleSettings().positionIndex]) }
+}
+
 extension PlayerControls {
     /// Android addStyleRows: three arrow rows (left/right or a chevron steps them, Return or a
     /// click closes the sheet keeping the value, okRunsRowAction) and Reset, which stays open.
@@ -113,9 +143,9 @@ extension PlayerControls {
                     action: { [weak self] in self?.closeSheet() })
         }
         return OSDSheetContent(title: "Subtitle style (◀/▶ to adjust)", rows: [
-            row("size", "Font size: \(SubtitleStyleSettings.sizeLabels[s.sizeIndex])", .size),
+            row("size", "Size: \(SubtitleStyleSettings.sizeLabels[s.sizeIndex])", .size),
             row("position", "Position: \(SubtitleStyleSettings.positionLabels[s.positionIndex])", .position),
-            row("background", "Background: \(SubtitleStyleSettings.backgroundLabels[s.backgroundIndex])", .background),
+            row("background", "Text background: \(SubtitleStyleSettings.backgroundLabels[s.backgroundIndex])", .background),
             OSDItem(id: "reset", label: "Reset to default", selected: false,
                     action: { [weak self] in self?.subStyle = SubtitleStyleSettings() }),
         ])

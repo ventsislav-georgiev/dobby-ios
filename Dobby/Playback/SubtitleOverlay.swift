@@ -33,14 +33,14 @@ struct SubtitleOverlayView: View {
         ZStack {
             // The picture ignores the safe area, so the image canvas has to as well.
             GeometryReader { geo in
-                ForEach(parts) { part in
-                    if let image = part.image {
-                        let r = SubtitleStyleSettings.imageRect(origin: part.origin, imageSize: image.size,
-                                                                canvas: canvas, view: geo.size)
-                        Image(uiImage: image).resizable()
-                            .frame(width: r.width, height: r.height)
-                            .position(x: r.midX, y: r.midY)
-                    }
+                let shown = parts.compactMap { p in p.image.map { (part: p, image: $0) } }
+                let rects = SubtitleStyleSettings.imageRects(
+                    shown.map { ($0.part.origin, $0.image.size) }, canvas: canvas, view: geo.size,
+                    scale: style.imageScale, offset: style.imageOffset)
+                ForEach(Array(shown.enumerated()), id: \.offset) { i, item in
+                    Image(uiImage: item.image).resizable().interpolation(.high)
+                        .frame(width: rects[i].width, height: rects[i].height)
+                        .position(x: rects[i].midX, y: rects[i].midY)
                 }
             }
             .ignoresSafeArea()
