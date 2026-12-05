@@ -4740,9 +4740,31 @@ for want in ["private static let chunk = 4 << 20", "private static let window = 
         fail739("the pipelined pump is missing %r" % want)
 if share.count("handle.close()") != 1 or "isComplete: last" in share or "1 << 20" in share:
     fail739("one handle close, in ended(); every chunk a complete send; no 1 MiB stop-and-wait pump")
+# (9) #741: the TV reads the Mac's address from the announce's connection, so every paired TV is
+# announced to again when the Mac's own network path changes (cable to Wi-Fi) and when a listener
+# comes up (a new port and key, and its DNS-SD name); the monitor goes with the server in apply().
+# Ceiling: textual (MacShareHost is the app singleton); the TV half re-resolves the URL.
+def fail741(msg):
+    sys.stderr.write("FAIL: %s (#741)\n" % msg)
+    sys.exit(1)
+host = share[share.index("final class MacShareHost"):]
+apply_body, moved_body = host[host.index("    private func apply() {"):host.index("    private func moved(_ now: NWPath) {")], \
+    host[host.index("    private func moved(_ now: NWPath) {"):host.index("    private func announce(")]
+for want in ["network?.cancel()\n        network = nil\n        path = nil\n        guard on else { return }",
+             "network.pathUpdateHandler = { [weak self] now in self?.moved(now) }",
+             "network.start(queue: .main)\n        self.network = network",
+             "self.share = (port, service)\n                self.announced = []\n                self.announce(self.browser.tvs)"]:
+    if apply_body.count(want) != 1:
+        fail741("apply() is missing %r" % want)
+if apply_body.index("guard on else { return }") > apply_body.index("let network = NWPathMonitor()"):
+    fail741("the path monitor starts only while the share is on")
+if moved_body.count("guard let was = path, was != now else { return }\n        announced = []\n        announce(browser.tvs)") != 1 \
+        or "defer { path = now }" not in moved_body or host.count("NWPathMonitor()") != 1:
+    fail741("a changed path clears the announced set and announces to the current TVs again")
 print("PASS: Dobby/MacShare is macOS-only, logs plain literals through its one Logger, has no string interpolation, "
       "reads the share key from its header only, and its service type and listener entitlement are declared (#709); "
-      "the listener holds off App Nap from start to stop and pipelines 4 MiB chunks in a 16 MiB window (#739)")
+      "the listener holds off App Nap from start to stop and pipelines 4 MiB chunks in a 16 MiB window (#739); "
+      "every TV is announced to again on a new listener and on a Mac network path change (#741)")
 MACSHAREGUARDPY
 
 # #509: altool takes the first APPL Info.plist in the ipa for the app, and the stdlib module
