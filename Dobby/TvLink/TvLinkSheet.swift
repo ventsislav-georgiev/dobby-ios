@@ -29,7 +29,7 @@ struct TvLinkSheet: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("Type on TV")
+                .navigationTitle("Pair with a TV")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                     #if os(iOS) || os(macOS)
@@ -84,7 +84,7 @@ struct TvLinkSheet: View {
                     Button("Scan QR code") { Task { await scan() } }
                         .disabled(busy)
                 } footer: {
-                    Text("Scan the QR code in the TV's Settings so this phone can send Settings too.")
+                    Text("Scan the QR code in the TV's Settings so this device can send Settings too.")
                 }
                 #endif
                 Section {
@@ -147,7 +147,7 @@ struct TvLinkSheet: View {
                 keyed = key != nil
                 page = TvLink.url(address, token: token, key: key)
             } else {
-                note = "The TV forgot this phone. Enter a new code."
+                note = "The TV forgot this device. Enter a new code."
                 askCode = true
             }
         }
