@@ -449,6 +449,9 @@ final class MacShareServer {
 /// The app side: the menu toggle, the server over Documents/Offline, and the announce to every TV
 /// that shows up on the network and has a saved link token. A key lives for one run of the server;
 /// a TV that shows up later (a TV advertises only while Dobby is in front) is announced to then.
+/// #741: a new listener (a new port and key) announces again from `ready`, and so does a change of
+/// the Mac's own network path (cable to Wi-Fi gives the Mac a new address, which the TV reads from
+/// the announce's connection), so a TV playing from the share can move to the new address.
 final class MacShareHost: ObservableObject {
     static let shared = MacShareHost()
 
@@ -460,6 +463,8 @@ final class MacShareHost: ObservableObject {
     private let browser = TvLinkBrowser()
     private var watch: AnyCancellable?
     private var announced: Set<String> = []
+    private var network: NWPathMonitor?
+    private var path: NWPath?
 
     private init() {
         on = UserDefaults.standard.object(forKey: MacShare.onKey) as? Bool ?? true
@@ -474,6 +479,9 @@ final class MacShareHost: ObservableObject {
         announced = []
         watch = nil
         browser.stop()
+        network?.cancel()
+        network = nil
+        path = nil
         guard on else { return }
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         guard let key = MacShare.newKey() else { MacShare.log.error("mac share key unavailable"); return }
@@ -490,6 +498,19 @@ final class MacShareHost: ObservableObject {
         self.server = server
         watch = browser.$tvs.sink { [weak self] tvs in self?.announce(tvs) }
         browser.start()
+        let network = NWPathMonitor()
+        network.pathUpdateHandler = { [weak self] now in self?.moved(now) }
+        network.start(queue: .main)
+        self.network = network
+    }
+
+    /// #741: every TV hears the announce again once the Mac's path changes (the first update is the
+    /// path the listener started on).
+    private func moved(_ now: NWPath) {
+        defer { path = now }
+        guard let was = path, was != now else { return }
+        announced = []
+        announce(browser.tvs)
     }
 
     private func announce(_ tvs: [TvLinkBrowser.Tv]) {
