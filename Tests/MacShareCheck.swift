@@ -16,7 +16,7 @@ enum MacShareCheck {
             ("fileAnswersCarryRangeHeaders", fileAnswersCarryRangeHeaders),
             ("nothingOutsideAListedFileIsServed", nothingOutsideAListedFileIsServed),
             ("theListenerServesRangesOverLoopback", theListenerServesRangesOverLoopback),
-            ("theListenerPipelinesBigBodiesExactly", theListenerPipelinesBigBodiesExactly),
+            ("theListenerStreamsBigBodiesExactly", theListenerStreamsBigBodiesExactly),
             ("announcePostsPortAndKeyWithTheLinkToken", announcePostsPortAndKeyWithTheLinkToken),
         ]
         let only = Set(CommandLine.arguments.dropFirst())
@@ -243,9 +243,9 @@ enum MacShareCheck {
         server.stop()
     }
 
-    /// #739: a body of several 4 MiB chunks, past the 16 MiB window, goes out byte-exact whole, as
+    /// #739, #742: a body of several 4 MiB chunks (each read once the last is taken) goes out byte-exact whole, as
     /// a closed range across chunk edges and as an open-ended range, with one awake hold per body.
-    static func theListenerPipelinesBigBodiesExactly() {
+    static func theListenerStreamsBigBodiesExactly() {
         let fm = FileManager.default
         let big = scratch.appendingPathComponent("Big", isDirectory: true)
         try? fm.createDirectory(at: big.appendingPathComponent("m"), withIntermediateDirectories: true)
