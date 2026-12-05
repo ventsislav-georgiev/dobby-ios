@@ -270,16 +270,23 @@ enum MacShare {
     }
 }
 
-/// The listener. One request per connection; a file body goes out in 1 MB reads, each sent only
-/// after the previous one was taken, so a slow reader holds back the disk reads. While any file body
-/// is in flight the Mac does not idle-sleep (`awake(true)`), and the hold ends with the last body.
+/// The listener. One request per connection; a file body goes out in 4 MiB reads with up to four of
+/// them handed to the connection and not yet taken (#739: one 1 MiB send at a time let the pipe run
+/// dry between sends), so a slow reader still holds back the disk reads and a body never buffers
+/// past 16 MiB.
+/// From start() to stop() the app is out of App Nap, so a backgrounded app answers a TV's next request
+/// (a seek is a new connection) at full speed; while any file body is in flight the Mac does not
+/// idle-sleep either (`awake(true)`), and that hold ends with the last body.
 final class MacShareServer {
     let key: String
     private let root: URL
     private let advertise: Bool
     private let awake: (Bool) -> Void
-    private let queue = DispatchQueue(label: "mac-share")
+    private let queue = DispatchQueue(label: "mac-share", qos: .userInitiated)
     private var listener: NWListener?
+    /// #739: App Nap off while the listener runs (throttled timers, I/O and CPU slowed a TV's start,
+    /// seeks and stream when the app sat in the background). Idle sleep stays allowed here.
+    private var napHold: NSObjectProtocol?
     /// The connections sending a file body; the Mac is held awake while this is not empty.
     private var streaming: [ObjectIdentifier: NWConnection] = [:]
     /// On the server's queue once the listener is up: its port, then the DNS-SD name when registered.
@@ -322,12 +329,20 @@ final class MacShareServer {
         }
         listener.start(queue: queue)
         self.listener = listener
+        if napHold == nil {
+            napHold = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Sharing downloads with a TV")
+        }
     }
 
-    /// Stops listening and cuts every file body in flight, which ends the awake hold.
+    /// Stops listening and cuts every file body in flight, which ends the awake hold; App Nap may
+    /// come back.
     func stop() {
         listener?.cancel()
         listener = nil
+        if let held = napHold {
+            ProcessInfo.processInfo.endActivity(held)
+            napHold = nil
+        }
         queue.async {
             let cut = self.streaming.values
             self.streaming = [:]
@@ -366,6 +381,18 @@ final class MacShareServer {
         }
     }
 
+    /// One file body in flight: the bytes not yet read, those handed to the connection and not yet
+    /// taken, and whether it is over (the handle closes once).
+    private final class Body {
+        let handle: FileHandle
+        var left: UInt64
+        var sending = 0
+        var over = false
+        init(_ handle: FileHandle, _ left: UInt64) { self.handle = handle; self.left = left }
+    }
+    private static let chunk = 4 << 20
+    private static let window = 16 << 20
+
     private func respond(_ connection: NWConnection, _ answer: MacShare.Answer) {
         var handle: FileHandle?
         if let file = answer.file, file.length > 0 {
@@ -376,8 +403,9 @@ final class MacShareServer {
         guard let handle, let length = answer.file?.length else { send(connection, answer); return }
         streaming[ObjectIdentifier(connection)] = connection
         if streaming.count == 1 { awake(true) }
+        let body = Body(handle, length)
         connection.send(content: MacShare.head(answer), completion: .contentProcessed { error in
-            if error != nil { self.ended(connection, handle) } else { self.pump(connection, handle, left: length) }
+            if error != nil { self.ended(connection, body) } else { self.pump(connection, body) }
         })
     }
 
@@ -387,24 +415,32 @@ final class MacShareServer {
                         completion: .contentProcessed { _ in connection.cancel() })
     }
 
-    private func pump(_ connection: NWConnection, _ handle: FileHandle, left: UInt64) {
-        guard left > 0 else {
-            connection.send(content: nil, contentContext: .finalMessage, isComplete: true,
-                            completion: .contentProcessed { _ in self.ended(connection, handle) })
-            return
+    /// Reads and hands over chunks until the window is full or the body is all read; every chunk taken
+    /// calls back in. The last chunk carries the final message and its completion ends the body. Every
+    /// send is complete: an incomplete one is held back by the connection and the body stalls.
+    private func pump(_ connection: NWConnection, _ body: Body) {
+        while !body.over, body.left > 0, body.sending + Self.chunk <= Self.window {
+            guard let chunk = try? body.handle.read(upToCount: Int(min(body.left, UInt64(Self.chunk)))), !chunk.isEmpty else {
+                ended(connection, body); return
+            }
+            body.left -= UInt64(chunk.count)
+            body.sending += chunk.count
+            let last = body.left == 0
+            connection.send(content: chunk, contentContext: last ? .finalMessage : .defaultMessage, isComplete: true,
+                            completion: .contentProcessed { error in
+                body.sending -= chunk.count
+                if error != nil || last { self.ended(connection, body) } else { self.pump(connection, body) }
+            })
         }
-        guard let chunk = try? handle.read(upToCount: Int(min(left, 1 << 20))), !chunk.isEmpty else {
-            ended(connection, handle); return
-        }
-        connection.send(content: chunk, completion: .contentProcessed { error in
-            if error != nil { self.ended(connection, handle) } else { self.pump(connection, handle, left: left - UInt64(chunk.count)) }
-        })
     }
 
     /// A file body is over: its last byte, a send error, a file that came up short, or stop().
-    /// The hold ends with the last body still streaming; one stop() already cut is not counted twice.
-    private func ended(_ connection: NWConnection, _ handle: FileHandle) {
-        try? handle.close()
+    /// Only the first call counts (later chunks of a failed body call back too). The hold ends with
+    /// the last body still streaming; one stop() already cut is not counted twice.
+    private func ended(_ connection: NWConnection, _ body: Body) {
+        guard !body.over else { return }
+        body.over = true
+        try? body.handle.close()
         connection.cancel()
         if streaming.removeValue(forKey: ObjectIdentifier(connection)) != nil, streaming.isEmpty { awake(false) }
     }
