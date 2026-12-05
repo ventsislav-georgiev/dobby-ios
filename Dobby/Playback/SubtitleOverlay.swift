@@ -36,7 +36,7 @@ struct SubtitleOverlayView: View {
                 let shown = parts.compactMap { p in p.image.map { (part: p, image: $0) } }
                 let rects = SubtitleStyleSettings.imageRects(
                     shown.map { ($0.part.origin, $0.image.size) }, canvas: canvas, view: geo.size,
-                    scale: style.imageScale, offset: style.imageOffset)
+                    scale: style.imageScale, offset: style.imageOffset, bottom: style.imageAtBottom)
                 ForEach(Array(shown.enumerated()), id: \.offset) { i, item in
                     Image(uiImage: item.image).resizable().interpolation(.high)
                         .frame(width: rects[i].width, height: rects[i].height)
@@ -50,7 +50,7 @@ struct SubtitleOverlayView: View {
                 // Android sizes from the height of a landscape screen; a portrait phone's
                 // equivalent is its width, or a 5 % cue would fill the screen.
                 let size = min(h, geo.size.width) * style.sizeFraction
-                let lift = max(h * style.positionFraction, minLift)
+                let lift = max(h * style.textLiftFraction, minLift)
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     VStack(spacing: size * 0.15) {

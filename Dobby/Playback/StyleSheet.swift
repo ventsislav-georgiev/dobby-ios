@@ -9,23 +9,28 @@ import CoreGraphics
 /// Device-wide, read when a player opens; PlayerControls.subStyle saves it on every change.
 struct SubtitleStyleSettings: Equatable {
     /// Text height as a fraction of the player's height.
-    static let sizeFractions = [0.040, 0.045, 0.050, 0.055, 0.060, 0.065, 0.070, 0.075,
-                                0.080, 0.085, 0.090, 0.100, 0.110, 0.120]
-    static let sizeLabels = ["4%", "4.5%", "5%", "5.5%", "6%", "6.5%", "7%", "7.5%",
-                             "8%", "8.5%", "9%", "10%", "11%", "12%"]
+    static let sizeFractions = [0.030, 0.035, 0.040, 0.045, 0.050, 0.055, 0.060, 0.065,
+                                0.070, 0.075, 0.080, 0.085, 0.090, 0.100, 0.110, 0.120]
+    static let sizeLabels = ["3%", "3.5%", "4%", "4.5%", "5%", "5.5%", "6%", "6.5%",
+                             "7%", "7.5%", "8%", "8.5%", "9%", "10%", "11%", "12%"]
     /// Bottom padding as a fraction of the player's height.
     static let positionFractions = (0..<20).map { Double($0) * 0.05 }
     static let positionLabels = ["Bottom"] + (1..<19).map { "+\($0 * 5)%" } + ["Top"]
     static let backgroundLabels = ["None", "Translucent", "Solid"]
     /// Black behind the text: Android 0x00 / 0x99 / 0xFF alpha.
     static let backgroundOpacities = [0.0, 0x99 / 255.0, 1.0]
+    /// Bottom (#725): text and picture cues sit this fraction of the player's height above the
+    /// screen's bottom edge, whatever the picture's aspect or fill, so nothing touches or crops.
+    static let bottomMargin = 0.02
 
-    var sizeIndex = 2        // 5 %
+    var sizeIndex = 4        // 5 %
     var positionIndex = 1    // +5 %
     var backgroundIndex = 2  // Solid
 
     var sizeFraction: Double { Self.sizeFractions[sizeIndex] }
     var positionFraction: Double { Self.positionFractions[positionIndex] }
+    /// The text cue's lift: the position, never under the Bottom margin.
+    var textLiftFraction: Double { max(positionFraction, Self.bottomMargin) }
     var backgroundOpacity: Double { Self.backgroundOpacities[backgroundIndex] }
 
     enum Knob { case size, position, background }
@@ -40,7 +45,10 @@ struct SubtitleStyleSettings: Equatable {
         }
     }
 
-    private static let sizeKey = "dobby.subtitleSizeIndex"
+    /// An index into sizeFractions. #725 put 3 % and 3.5 % in front, so the index moved to a new
+    /// key; the pre-#725 one (4 % first) is read once, two steps on, until the first save.
+    private static let sizeKey = "dobby.subtitleSizeStep"
+    private static let oldSizeKey = "dobby.subtitleSizeIndex"
     private static let positionKey = "dobby.subtitlePositionIndex"
     private static let backgroundKey = "dobby.subtitleBgIndex"
     // Pre-#470 keys (style / point-scale / points above the bottom), read only to migrate.
@@ -60,6 +68,7 @@ struct SubtitleStyleSettings: Equatable {
         func clamp(_ v: Int, _ n: Int) -> Int { min(max(v, 0), n - 1) }
 
         if let v = read(sizeKey) as? Int { s.sizeIndex = clamp(v, sizeFractions.count) }
+        else if let v = read(oldSizeKey) as? Int { s.sizeIndex = clamp(v + 2, sizeFractions.count) }
         else if oldStyle != nil || read(oldScaleKey) != nil {
             // Old size = (Large ? 34 : 22) pt x scale; its 22 pt default maps to the 5 % default.
             let pts = (oldStyle == "large" ? 34.0 : 22.0) * ((read(oldScaleKey) as? Double) ?? 1)
@@ -107,21 +116,25 @@ extension SubtitleStyleSettings {
     /// images shown at once scale together around the group's bottom centre by size over its
     /// default, move up by position minus its default (screen fractions), never grow past the view
     /// and shift back inside it. Only the rects change: the images are drawn as they are.
+    /// `bottom` (#725, Position Bottom) replaces the offset: the group moves down to the Bottom
+    /// margin above the screen's edge, out of a letterbox picture or its canvas' own margin, and
+    /// is never lifted when it already sits lower.
     static func imageRects(_ images: [(origin: CGPoint, size: CGSize)], canvas: CGSize, view: CGSize,
-                           scale: CGFloat, offset: CGFloat) -> [CGRect] {
+                           scale: CGFloat, offset: CGFloat, bottom: Bool = false) -> [CGRect] {
         let rects = images.map { imageRect(origin: $0.origin, imageSize: $0.size, canvas: canvas, view: view) }
-        guard !rects.isEmpty, scale != 1 || offset != 0, view.width > 0, view.height > 0 else { return rects }
+        guard !rects.isEmpty, scale != 1 || offset != 0 || bottom, view.width > 0, view.height > 0 else { return rects }
         let g = rects.dropFirst().reduce(rects[0]) { $0.union($1) }
         var k = scale
         // A group already bigger than the view is left at its size.
         if k > 1 { k = max(1, min(k, view.width / g.width, view.height / g.height)) }
         let ax = g.midX, ay = g.maxY
+        let up = bottom ? min(0, ay - view.height * (1 - CGFloat(bottomMargin))) : offset * view.height
         let l = ax + (g.minX - ax) * k, r = ax + (g.maxX - ax) * k
-        let t = ay + (g.minY - ay) * k - offset * view.height, b = ay - offset * view.height
+        let t = ay + (g.minY - ay) * k - up, b = ay - up
         let dx = l < 0 ? -l : (r > view.width ? view.width - r : 0)
         let dy = t < 0 ? -t : (b > view.height ? view.height - b : 0)
         return rects.map {
-            CGRect(x: ax + ($0.minX - ax) * k + dx, y: ay + ($0.minY - ay) * k - offset * view.height + dy,
+            CGRect(x: ax + ($0.minX - ax) * k + dx, y: ay + ($0.minY - ay) * k - up + dy,
                    width: $0.width * k, height: $0.height * k)
         }
     }
@@ -130,6 +143,8 @@ extension SubtitleStyleSettings {
     var imageScale: CGFloat { CGFloat(sizeFraction / Self.sizeFractions[SubtitleStyleSettings().sizeIndex]) }
     /// The position setting minus its default, as a screen fraction (up is positive).
     var imageOffset: CGFloat { CGFloat(positionFraction - Self.positionFractions[SubtitleStyleSettings().positionIndex]) }
+    /// Position Bottom: picture cues go to the screen's bottom margin (imageRects `bottom`).
+    var imageAtBottom: Bool { positionIndex == 0 }
 }
 
 extension PlayerControls {
