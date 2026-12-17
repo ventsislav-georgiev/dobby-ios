@@ -22,6 +22,12 @@ OUT0="$(mktemp -d)/app-config-check"
 xcrun swiftc -o "$OUT0" Dobby/AppConfig.swift Tests/AppConfigCheck.swift
 "$OUT0"
 
+# #914: the hidden-WKWebView browser fetch (page verdicts, refusals, timeout, the one-at-a-time queue, and a
+# check page that moves on by itself), against loopback servers only.
+OUTBF="$(mktemp -d)/browser-fetch-check"
+xcrun swiftc -o "$OUTBF" Dobby/Python/BrowserFetch.swift Tests/BrowserFetchCheck.swift
+"$OUTBF"
+
 OUT2="$(mktemp -d)/server-addresses-check"
 xcrun swiftc -o "$OUT2" \
   Dobby/ServerAddresses.swift Dobby/AppConfig.swift Tests/ServerAddressesCheck.swift

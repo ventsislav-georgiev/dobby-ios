@@ -121,6 +121,11 @@ final class PythonRuntime {
         (self.ensureGIL, self.releaseGIL, self.importModule, self.getAttr) = (ensureGIL, releaseGIL, importModule, getAttr)
         (self.fromString, self.callOneArg, self.asUTF8, self.decRef, self.printError) = (fromString, callOneArg, asUTF8, decRef, printError)
         startSeconds = Date().timeIntervalSince(started)
+        // #914: lend a4k the hidden-WKWebView fetch for providers behind a browser check, before any search.
+        let address = Int(bitPattern: unsafeBitCast(browserFetchEntry, to: UnsafeRawPointer.self))
+        if call("set_browser_fetch", "{\"address\":\(address)}") == nil {
+            NSLog("PythonRuntime: the browser fetch was not registered; walled providers stay off")
+        }
     }
 
     /// `<entry module>.<function>(json)`. nil when Python raised; the traceback goes to stderr.
