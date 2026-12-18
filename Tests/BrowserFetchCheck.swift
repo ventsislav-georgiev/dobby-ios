@@ -71,9 +71,9 @@ DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
 }
 DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
     let t0 = Date()
-    expect(BrowserFetch.shared.fetch("http://127.0.0.1:\(port)/b", headers: [:], timeout: 1) == nil, "a queued fetch is nil")
+    expect(BrowserFetch.shared.fetch("http://127.0.0.1:\(port)/b", headers: [:], timeout: 1, queueWait: 0.5) == nil, "a fetch queued past its queue wait is nil")
     let took = Date().timeIntervalSince(t0)
-    expect(took >= 0.9 && took < 1.6, "a queued fetch did not give up inside its own timeout: \(took)")
+    expect(took >= 0.45 && took < 0.95, "a queued fetch did not give up at its queue wait: \(took)")
     done()
 }
 
@@ -94,11 +94,20 @@ Thread.detachNewThread {
     while true {
         let c = accept(server, nil, nil)
         if c < 0 { return }
+        // One thread per connection: WebKit may open a spare connection and send nothing on it, which must not
+        // hold up the next request (it did: a flaky "lost its status").
+        Thread.detachNewThread {
         var buf = [UInt8](repeating: 0, count: 4096)
         let n = read(c, &buf, buf.count)
         let head = String(decoding: buf.prefix(max(0, n)), as: UTF8.self)
         let body: String, status: String
-        if head.hasPrefix("GET /ok") {
+        if head.hasPrefix("GET /once") {
+            // the page for a navigation, an empty 200 for the script's re-read (Accept: */*)
+            (status, body) = ("200 OK", head.contains("Accept: text/html") ? "<html><body>dom page</body></html>" : "")
+        } else if head.hasPrefix("GET /amp") {
+            // as the server sends it: a plain & in the href, which the serialised DOM would write as &amp;
+            (status, body) = ("200 OK", "<html><body><a href=\"magnet:?xt=urn:btih:abc&dn=x&tr=y\">m</a></body></html>")
+        } else if head.hasPrefix("GET /ok") {
             (status, body) = ("200 OK", "<html><head><title>rows</title></head><body>row one</body></html>")
         } else {
             (status, body) = ("503 Service Unavailable", "<html><head><title>Just a moment...</title><meta http-equiv=\"refresh\" content=\"1;url=/ok\"></head><body></body></html>")
@@ -106,6 +115,7 @@ Thread.detachNewThread {
         let reply = "HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
         _ = reply.withCString { write(c, $0, strlen($0)) }
         close(c)
+        }
     }
 }
 DispatchQueue.global().asyncAfter(deadline: .now() + 3.5) {
@@ -115,8 +125,32 @@ DispatchQueue.global().asyncAfter(deadline: .now() + 3.5) {
     expect(page?.url == "http://127.0.0.1:\(sport)/ok", "the final URL is not the one after the check: \(String(describing: page?.url))")
     let plain = BrowserFetch.shared.fetch("http://127.0.0.1:\(sport)/ok", headers: [:], timeout: 8)
     expect(plain?.text.contains("row one") == true && plain?.status == 200, "a plain page was not returned")
+    let raw = BrowserFetch.shared.fetch("http://127.0.0.1:\(sport)/amp", headers: [:], timeout: 8)
+    expect(raw?.text.contains("btih:abc&dn=x&tr=y") == true, "the page is the source as sent, not the serialised DOM")
+
+    let once = BrowserFetch.shared.fetch("http://127.0.0.1:\(sport)/once", headers: [:], timeout: 8)
+    expect(once?.text.contains("dom page") == true && once?.status == 200, "an empty re-read lost the page: keep the rendered DOM")
+
+    // A queued fetch's timeout starts at its own load: queued behind a 2 s fetch, a 1 s fetch still gets its page.
+    DispatchQueue.global().async { _ = BrowserFetch.shared.fetch("http://127.0.0.1:\(port)/c", headers: [:], timeout: 2) }
+    Thread.sleep(forTimeInterval: 0.3)
+    let t0 = Date()
+    let queued = BrowserFetch.shared.fetch("http://127.0.0.1:\(sport)/ok", headers: [:], timeout: 1)
+    let took = Date().timeIntervalSince(t0)
+    expect(queued?.text.contains("row one") == true, "a queued fetch lost its page to the wait: \(took)")
+    expect(took >= 1.5, "the queued fetch did not wait for the first: \(took)")
     done()
 }
+
+expect(BrowserFetch.sourcePage(status: 200, text: "rows", url: "", fallbackURL: "f") == BrowserFetch.Page(status: 200, text: "rows", url: "f"),
+       "a re-read without a URL keeps the page's own")
+expect(BrowserFetch.sourcePage(status: 200, text: "rows", url: "u", fallbackURL: "f")?.url == "u", "the re-read's final URL wins")
+expect(BrowserFetch.sourcePage(status: 403, text: "rows", url: "u", fallbackURL: "f") == nil, "an error status is no page")
+expect(BrowserFetch.sourcePage(status: 0, text: "", url: "", fallbackURL: "f") == nil, "a failed re-read is no page")
+expect(BrowserFetch.sourcePage(status: 200, text: "", url: "u", fallbackURL: "f") == nil, "an empty body is no page")
+expect(BrowserFetch.sourcePage(status: 200, text: "window._cf_chl_opt={}", url: "u", fallbackURL: "f") == nil, "a re-read that is a check is no page")
+expect(BrowserFetch.source.contains("location.href") && !BrowserFetch.source.contains(".click") && !BrowserFetch.source.contains("dispatchEvent"),
+       "the re-read only requests the page's own URL")
 
 let end = Date().addingTimeInterval(30)
 while count() < 4 && Date() < end {
