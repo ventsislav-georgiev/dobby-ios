@@ -3780,7 +3780,8 @@ at = [i for i in range(len(body)) if body[i:i + len(GUARD)] == GUARD]
 if len(at) != 1 or sum(l.count("getPiEnabled") for l in body) != 1:
     fail("playStreamUrl must open with the exact #200 guard, once:\n%s" % "\n".join(GUARD))
 g = at[0]
-ROUTE = ["  if (!here && typeof deviceHubRoutePlay === 'function'",
+ROUTE = ["  if (!here && !pendingRarVolumes && !pendingZipVolumes && !pendingIsoUrl && !pendingIsoFiles "
+         "&& typeof deviceHubRoutePlay === 'function'",
          "    && deviceHubRoutePlay(url, { filename: pendingStreamFilename, audioTracks: pendingAudioTracks, "
          "subtitleTracks: pendingSubtitleTracks })) return;"]
 route = [i for i in range(1, g) if body[i:i + 2] == ROUTE]
