@@ -161,9 +161,11 @@ verify() {
   [ -f "$jar" ] && [ -f "$awt" ] || die "no BD-J jars in $JAR_OUT"
   /usr/bin/unzip -l "$jar" org/videolan/Libbluray.class > /dev/null 2>&1 || die "$jar has no org.videolan.Libbluray"
   /usr/bin/unzip -l "$awt" java/awt/BDToolkit.class > /dev/null 2>&1 || die "$awt has no java.awt.BDToolkit"
-  # the bdj-java patches are in the classes (0002/0004 property switch, 0006 logSafe)
-  /usr/bin/unzip -p "$jar" org/videolan/Libbluray.class | grep -aq org.videolan.bdj.nosecuritymanager \
-    || die "$jar lacks bdj-java 0002/0004"
+  # the bdj-java patches are in the classes (0002 and 0004 log lines, 0006 logSafe)
+  /usr/bin/unzip -p "$jar" org/videolan/Libbluray.class | grep -aq 'SecurityManager disabled (org.videolan' \
+    || die "$jar lacks bdj-java 0002"
+  /usr/bin/unzip -p "$jar" org/videolan/Libbluray.class | grep -aq 'socket factories not hooked' \
+    || die "$jar lacks bdj-java 0004"
   /usr/bin/unzip -p "$jar" org/videolan/Logger.class | grep -aq logSafe || die "$jar lacks bdj-java 0006"
   log "ok: $OUT"
 }
