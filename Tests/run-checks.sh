@@ -321,6 +321,36 @@ xcrun swiftc -o "$OUTDSRV" \
   Dobby/Disc/DiscPlay.swift Tests/DiscServerCheck.swift
 "$OUTDSRV"
 
+# #977 P3: the pure checks above guard only if the app calls them. Pin the wiring: each disc titles arm of
+# WebBridge.dispatch checks the main frame and DiscTitlesBridge.callbackOK before it answers, and the More menu's
+# rows come from MoreMenuState.rows with the player's chapters.
+python3 - <<'DISCWIRINGPY'
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+bridge = strip_swift(open("Dobby/Web/WebBridge.swift").read(), "WebBridge.swift")
+menu = strip_swift(open("Dobby/Playback/MoreMenu.swift").read(), "MoreMenu.swift")
+def fail(msg):
+    sys.stderr.write("FAIL: %s (#977)\n" % msg)
+    sys.exit(1)
+guard = '            guard mainFrame, let p = payload as? [String: Any], DiscTitlesBridge.callbackOK(p["cb"]) else { return }\n'
+for case, call in (('discTitles', 'imageRequest'), ('discFolderTitles', 'folderRequest')):
+    arm = '        case "%s":\n' % case
+    if bridge.count(arm) != 1:
+        fail("WebBridge.dispatch needs exactly one %r arm" % case)
+    body = bridge.split(arm, 1)[1].split("\n        case ", 1)[0]
+    answer = "answerDiscTitles(DiscTitlesBridge.%s(" % call
+    if answer not in body:
+        fail("the %s arm must answer with DiscTitlesBridge.%s" % (case, call))
+    if body.count(guard) != 1 or body.index(guard) > body.index(answer):
+        fail("the %s arm must check the main frame and the callback name before it answers" % case)
+if bridge.count("answerDiscTitles(") != 3:
+    fail("answerDiscTitles is called from the two guarded arms only")
+if menu.count("    var moreRows: [MoreMenuRow] { MoreMenuState.rows(hasChapters: !chapters.isEmpty) }\n") != 1:
+    fail("the More menu's rows must be MoreMenuState.rows(hasChapters: !chapters.isEmpty)")
+print("PASS: the disc titles arms check the main frame and callback name before answering, and the Chapters row follows the chapters (#977)")
+DISCWIRINGPY
+
 # #466: the Mac OSD's pure-logic files (no SwiftUI / KSPlayer import), one check each. The
 # entries that own them (E3 #468, E6 #471, E7 #472) fill the files and their checks.
 for PURE in SubtitleOrdering SubsDelayModel AspectModel AudioTrackLabel StyleSheet MoreMenuModel PauseInfoModel TrackPreference OnDeviceRouting; do
