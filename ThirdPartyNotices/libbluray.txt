@@ -10,7 +10,10 @@ any later version. Copyright (C) the libbluray and libudfread authors (see the A
 the source files of each release).
 
 How the app uses them: scripts/build-bluray-ios.sh builds both from the sources above (with the
-patch in scripts/bluray-ios-patches, which only changes the iOS build files) into Bluray.framework,
+patches in scripts/bluray-ios-patches, each of which says what it changes and why: the iOS build
+files, a guard against a clip without an EP map, and the BD-J glue that lets libbluray use a Java
+VM the app provides at run time through bd_set_bdj_jvm_api or bd_set_bdj_host_vm, instead of
+loading one itself) into Bluray.framework,
 a dynamic library the app bundle carries as Frameworks/Bluray.framework and loads at run time.
 The app links nothing of either library statically. To use a modified version, change the
 sources, run the script, and replace Frameworks/Bluray.framework in the app bundle with the

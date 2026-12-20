@@ -193,10 +193,13 @@ jobs:
 
       # #978: Vendor/Bluray.xcframework (libbluray + libudfread, LGPL, embedded as a dynamic
       # framework) is built here from the sources pinned in bluray-ios.lock; nothing prebuilt.
+      # #982: BD-J glue on (patches in scripts/bluray-ios-patches) and libbluray's BD-J jars
+      # (Vendor/BlurayBDJ): Apache Ant is pinned and sha-checked in the lock; javac comes from
+      # Homebrew's openjdk@21 (the lock's jdk_major), used only at build time.
       - name: Build libbluray for iOS
         run: |
-          brew install meson ninja pkgconf
-          scripts/build-bluray-ios.sh
+          brew install meson ninja pkgconf openjdk@21
+          JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home" scripts/build-bluray-ios.sh
 
       - name: Generate Xcode project
         run: xcodegen generate
