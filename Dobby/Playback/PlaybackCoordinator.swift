@@ -137,13 +137,14 @@ final class PlaybackCoordinator: ObservableObject {
     private var discMenuBack = DiscMenuBack()
 
     /// Opens the disc with libbluray and starts its menu into a FIFO; nil (the main-film fallback) when the engine
-    /// is not linked, libbluray cannot open the disc, or the disc is not an HDMV one (BD-J).
+    /// is not linked, libbluray cannot open the disc, or it has no menu that plays here (a BD-J one needs the host, #985).
     private static func openDiscMenu(_ r: DiscPlay.Request, folder: URL,
                                      headers: [String: String]) async -> (session: DiscMenuControl, url: URL)? {
         #if canImport(Bluray)
         guard let disc = try? await DiscPlay.open(r, makeSource: { HTTPRangeSource(urls: $0, headers: headers) }),
               let s = await DiscMenuSession.make(disc) else { return nil }
-        guard DiscMenuRule.playsMenu(isoMode: r.isoMode, engine: DiscMenuRule.engine, opened: s.info),
+        guard DiscMenuRule.playsMenu(isoMode: r.isoMode, engine: DiscMenuRule.engine, opened: s.info,
+                                      bdjHost: DiscMenuRule.bdjHost),
               let url = s.start(folder: folder) else { s.stop(); return nil }
         return (s, url)
         #else

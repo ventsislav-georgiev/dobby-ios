@@ -366,12 +366,11 @@ extension DiscMenuInput {
     }
 }
 
-/// The app's one BD-J switch. OFF in shipped builds until #985 confines the disc code's file mutators (delete,
-/// rename, mkdir, chmod, the setters, hard links and symlinks): until then a disc could delete app files or hard-link
-/// an outside file into its store and read it. Off: the titles answer says bdj false, a BD-J disc in menu mode plays
-/// the main film, and the JVM is never created (DiscBDJ.attach); HDMV menus are unaffected. The self-tests
-/// (scripts/bdj-selftest.sh) build the host without the app and run BD-J regardless. #985 flips it (and the
-/// run-checks pin).
+/// The app's one BD-J switch. ON since #985 confined the disc code's file mutators (delete, rename, mkdir, create,
+/// permission, owner, time and xattr setters; hard and symbolic links refused) as well as its opens, network and
+/// native loads (BDJHost/native/bdj_sandbox.c). Off would make the titles answer say bdj false, play a BD-J disc's
+/// main film in menu mode and never create the JVM (DiscBDJ.attach); HDMV menus do not depend on it. The run-checks
+/// pin holds it on.
 enum BDJGate {
-    static let enabled = false
+    static let enabled = true
 }

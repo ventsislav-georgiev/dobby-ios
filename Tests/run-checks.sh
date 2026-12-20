@@ -345,8 +345,8 @@ coord = open("Dobby/Playback/PlaybackCoordinator.swift").read()
 play = open("Dobby/Disc/DiscPlay.swift").read()
 ctl = open("Dobby/Playback/PlayerControls.swift").read()
 bar = open("Dobby/Playback/ControlBar.swift").read()
-if "DiscMenuRule.playsMenu(isoMode: r.isoMode, engine: DiscMenuRule.engine, opened: s.info)" not in coord:
-    fail("the coordinator must open the menu only by DiscMenuRule.playsMenu")
+if "DiscMenuRule.playsMenu(isoMode: r.isoMode, engine: DiscMenuRule.engine, opened: s.info,\n                                      bdjHost: DiscMenuRule.bdjHost)," not in coord:
+    fail("the coordinator must open the menu only by DiscMenuRule.playsMenu, with the BD-J host (#985: else a BD-J disc plays the main film)")
 if 'if req.disc.isoMode == "menu" {' not in coord or "self.startDiscMenu(menu.session, url: menu.url, req: req)" not in coord:
     fail("a menu payload must try the menu before the main film")
 if "DiscMenuRule.answerFlags(await menuInfo(disc), engine: DiscMenuRule.engine, bdjHost: DiscMenuRule.bdjHost)" not in play:
@@ -363,17 +363,17 @@ if "if info.bdj { guard DiscBDJ.prepare(bd) else { return nil } }" not in sessio
     fail("a BD-J disc must not play when DiscBDJ.prepare fails (#985: no store confinement, no BD-J)")
 print("PASS: the disc menu's rules are wired into the player, the titles answer, keys and taps (#978)")
 menu = open("Dobby/Disc/DiscMenu.swift").read()
-# #984 gate: BD-J ships OFF until #985 hooks the file mutators (delete, rename, mkdir, chmod, links). #985 flips this.
-if "enum BDJGate {\n    static let enabled = false\n}" not in menu:
-    fail("the shipped BDJGate must be off until #985 confines the disc code's file mutators")
+# #985: BD-J is ON now the sandbox hooks the file mutators too (delete, rename, mkdir, setters; links refused).
+if "enum BDJGate {\n    static let enabled = true\n}" not in menu:
+    fail("the shipped BDJGate must be on (#985: the Xlet sandbox confines opens, mutators, network and native loads)")
 if "        guard BDJGate.enabled, available else { attached = false; return false }\n" not in bdj:
-    fail("DiscBDJ.attach must refuse BD-J (no JVM) while BDJGate is off")
+    fail("DiscBDJ.attach must refuse BD-J (no JVM) when BDJGate is off")
 if "static var bdjHost: Bool { BDJGate.enabled && DiscBDJ.available }" not in menu:
-    fail("DiscMenuRule.bdjHost must be false while BDJGate is off")
+    fail("DiscMenuRule.bdjHost must be false when BDJGate is off")
 if "engine && gate && bdjHost && (info?.bdj ?? false)" not in menu or "return opened.bdj ? gate && bdjHost : opened.hdmvMenu" not in menu:
-    fail("the titles answer and the menu rule must say no BD-J while BDJGate is off")
+    fail("the titles answer and the menu rule must say no BD-J when BDJGate is off")
 print("PASS: a BD-J disc plays only after its code is confined to the disc's store (#985)")
-print("PASS: BD-J is gated off in this build: bdj false, no JVM, main film (#984 gate, #985 flips it)")
+print("PASS: BD-J is on in this build, behind the gate that would turn it off whole (#985), and the player passes the host")
 DISCMENUWIRINGPY
 
 # #977 P3: the pure checks above guard only if the app calls them. Pin the wiring: each disc titles arm of
