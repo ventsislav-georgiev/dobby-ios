@@ -88,7 +88,7 @@ extension PlayerControls {
         let list = chapters
         let current = list.lastIndex { $0.start <= now + 0.5 }
         return OSDSheetContent(title: "Chapters", rows: list.enumerated().map { i, c in
-            OSDItem(id: "c\(i)", label: "Chapter \(i + 1)  \(Self.clock(c.start))", selected: i == current,
+            OSDItem(id: "c\(i)", label: "Chapter \(i + 1)  \(Self.chapterClock(c.start))", selected: i == current,
                     action: { [weak self] in
                 self?.playback?.seek(to: c.start)
                 self?.flash("Chapter \(i + 1)")
@@ -98,7 +98,7 @@ extension PlayerControls {
 
     func chaptersSheetHandleKey(_ key: OSDKey) -> Bool { false }
 
-    static func clock(_ seconds: TimeInterval) -> String {
+    static func chapterClock(_ seconds: TimeInterval) -> String {
         let s = max(0, Int(seconds.rounded(.down)))
         return String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
     }
