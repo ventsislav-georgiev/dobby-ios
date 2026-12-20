@@ -4,7 +4,7 @@
 #
 #   Bluray.xcframework   a DYNAMIC framework for iOS device (arm64) and iOS simulator (arm64):
 #                        libbluray as a shared library with libudfread linked into it, plus the
-#                        public headers (bluray.h, keys.h, overlay.h) and a module map (`import Bluray`).
+#                        public headers (bluray.h, filesystem.h, keys.h, overlay.h) and a module map (`import Bluray`).
 #
 # Both libraries are LGPL-2.1-or-later. The app embeds Bluray.framework as its own dylib (the same
 # route as FFmpeg, which the app gets as dynamic frameworks through KSPlayer's FFmpegKit), so a user
@@ -95,9 +95,10 @@ framework() {  # slice -> $WORK/fw/<slice>/Bluray.framework
   install_name_tool -id @rpath/Bluray.framework/Bluray "$fw/Bluray"
   # libudfread is linked in statically: the dylib must not load it from anywhere else.
   if otool -L "$fw/Bluray" | grep -q udfread; then die "$slice links libudfread dynamically"; fi
-  cp "$prefix"/include/libbluray/{bluray.h,keys.h,overlay.h,bluray-version.h} "$fw/Headers/"
-  printf '%s\n' '#include "bluray-version.h"' '#include "bluray.h"' '#include "keys.h"' '#include "overlay.h"' > "$fw/Headers/Bluray.h"
-  printf '%s\n' 'framework module Bluray {' '  umbrella header "Bluray.h"' '  export *' '}' > "$fw/Modules/module.modulemap"
+  cp "$prefix"/include/libbluray/{bluray.h,keys.h,overlay.h,filesystem.h,bluray-version.h} "$fw/Headers/"
+  # Not Bluray.h: on a case-insensitive disk that is bluray.h itself.
+  printf '%s\n' '#include "bluray-version.h"' '#include "bluray.h"' '#include "filesystem.h"' '#include "keys.h"' '#include "overlay.h"' > "$fw/Headers/BlurayModule.h"
+  printf '%s\n' 'framework module Bluray {' '  umbrella header "BlurayModule.h"' '  export *' '}' > "$fw/Modules/module.modulemap"
   plat=$( [ "$slice" = ios ] && echo iPhoneOS || echo iPhoneSimulator )
   cat > "$fw/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -123,6 +124,7 @@ verify() {
     lipo -archs "$bin" | grep -qx arm64 || die "$bin is not arm64"
     nm -gU "$bin" | grep -q ' _bd_open_files$' || die "$bin has no bd_open_files"
     nm -gU "$bin" | grep -q ' _udfread_open_input$' || die "$bin has no libudfread"
+    grep -q bd_open_files "$(dirname "$bin")/Headers/bluray.h" || die "$bin: Headers/bluray.h is not libbluray's"
     n=$((n + 1))
   done
   [ "$n" = 2 ] || die "want 2 slices in $OUT, found $n"
