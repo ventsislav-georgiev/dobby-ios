@@ -75,7 +75,7 @@ build_host() {
   mkdir -p "$dir"
   ( cd "$dir" && bash "$WORK/src/jdk/configure" \
       --with-jvm-variants=server --with-debug-level=release --with-native-debug-symbols=none \
-      --enable-headless-only --disable-warnings-as-errors --with-boot-jdk="$BOOT_JDK" \
+      --disable-warnings-as-errors --with-boot-jdk="$BOOT_JDK" \
     && make LOG=warn JOBS="$JOBS" jdk-image ) > "$WORK/logs/jdk-host.log" 2>&1 \
     || die "OpenJDK host failed: $WORK/logs/jdk-host.log"
 }
@@ -108,6 +108,19 @@ merge_slice() {
   done
   [ -f "$lib/zero/libjvm.a" ] || die "no libjvm.a for $slice"
   mkdir -p "$WORK/merged/$slice"
+  # The pinned Zero build references HotSpot's DefaultWXWriteMode (shared runtime/os.hpp) but only
+  # the JIT port (os_cpu/bsd_aarch64) defines it, so a link fails with one undefined symbol. Zero
+  # never toggles W^X; a zero (WXWrite) definition completes the archive.
+  # The same holds for os::_jit_exec_enabled (thread-local, never set on Zero, so always false)
+  # and os::thread_wx_enable_write_impl() (only called when that flag is true): defined by their
+  # C++ symbol names, as no-ops.
+  printf '%s\n' 'int DefaultWXWriteMode = 0;' \
+    '__thread _Bool os_jit_exec_enabled __asm__("__ZN2os17_jit_exec_enabledE");' \
+    'void os_thread_wx_enable_write_impl(void) __asm__("__ZN2os27thread_wx_enable_write_implEv");' \
+    'void os_thread_wx_enable_write_impl(void) {}' > "$WORK/merged/$slice/wx_shim.c"
+  xcrun --sdk "$(sdk_of "$slice")" clang -arch arm64 $(min_flag "$slice") -c \
+    "$WORK/merged/$slice/wx_shim.c" -o "$WORK/merged/$slice/wx_shim.o"
+  libs+=("$WORK/merged/$slice/wx_shim.o")
   xcrun libtool -static -no_warning_for_no_symbols -o "$WORK/merged/$slice/libzerojdk.a" "${libs[@]}"
 }
 
@@ -159,7 +172,8 @@ verify() {
     [ "$(xcrun lipo -archs "$a")" = arm64 ] || die "$a is not arm64-only"
     plats=$(xcrun otool -l "$a" | awk '/LC_BUILD_VERSION/{f=1} f&&/platform/{print $2; f=0}' | sort -u | tr '\n' ' ')
     [ "$plats" = "$want " ] || die "$a has LC_BUILD_VERSION platforms '$plats', want $want"
-    xcrun nm -gU "$a" 2>/dev/null | grep -q ' _JNI_CreateJavaVM$' || die "$a does not define JNI_CreateJavaVM"
+    # grep -c, not -q: under pipefail an early grep exit kills nm with SIGPIPE and fails the check.
+    [ "$(xcrun nm -gU "$a" 2>/dev/null | grep -c ' _JNI_CreateJavaVM$')" -ge 1 ] || die "$a does not define JNI_CreateJavaVM"
   done
   [ -f "$OUT/jdk-runtime/lib/modules" ] || die "no jlinked modules image"
   log "verified: $(du -sh "$d" | cut -f1) device, $(du -sh "$s" | cut -f1) simulator, modules $(du -sh "$OUT/jdk-runtime/lib/modules" | cut -f1)"
