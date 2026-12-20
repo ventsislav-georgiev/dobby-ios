@@ -22,6 +22,8 @@ int main(int argc, char **argv) {
     if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); fails = -1; }
     printf("bdj-selftest: %s create_vm=%.0fms run=%.0fms\n", fails == 0 ? "ok" : "FAILED", t1 - t0, ms() - t1);
     fflush(stdout);
-    (*vm)->DestroyJavaVM(vm);
+    /* no DestroyJavaVM: it waits for the layer's non-daemon threads (GUIManager's event queue); the app keeps one VM
+     * for the process's lifetime, and a test process just exits */
+    (void)vm;
     return fails == 0 ? 0 : 1;
 }
