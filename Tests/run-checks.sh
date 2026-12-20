@@ -2825,8 +2825,6 @@ from swift_strip import strip_swift
 from js_strip import strip_js
 
 MEMBERS_WITH_NO_PWA_CALLER = {
-    "platform": "identity string the wrapper advertises; nothing in the PWA branches on it "
-                "(canPlayNative is what every call site tests instead).",
     "version": "same — advertised, never read. Kept so a future PWA can gate on a wrapper age.",
     "isCarAudio": "written by the wrapper, not called: WebBridge.pushCarRoute assigns "
                   "window.Dobby.isCarAudio and the PWA is notified through the separate "
@@ -2845,6 +2843,23 @@ PWA_CALLS_NOT_DECLARED = {
                            "installed before #158 would silently lose book removal. Drop the "
                            "else-branch there and this entry together once every installed "
                            "build carries removeNativeOffline.",
+}
+
+# Called by the PWA on window.Dobby, provided by ANOTHER platform's bridge (the Linux shell's
+# preload exposes window.Dobby too), not by this one. Every call site is typeof- or
+# value-guarded, so on iOS the feature is simply off. Each name must be checked against that
+# bridge before it lands here, and comes off the list the day BridgeInjection.swift declares
+# it (a FAIL below, so the list cannot quietly hide an iOS name).
+PROVIDED_BY_OTHER_BRIDGE = {
+    "discImages": "Linux shell flag: disc images play on the device (js/20 disc gates).",
+    "discTitles": "Linux shell: the disc title chooser for an image.",
+    "discFolderTitles": "Linux shell: the disc title chooser for a BDMV folder.",
+    "archiveVolumes": "Linux shell flag: multi-volume archives open on the device.",
+    "zipList": "Linux shell: lists an archive's entries.",
+    "phoneLink": "Linux shell flag: phone link pairing is offered.",
+    "phoneLinkPairCode": "Linux shell: the phone link pair code.",
+    "quit": "Linux shell: Settings > System > Quit Dobby.",
+    "tvLayout": "Linux shell: TV layout chosen from the environment.",
 }
 
 def read(path):
@@ -3040,7 +3055,15 @@ if len(calls) < 12:
     fail("only %d name(s) reached on a window.Dobby receiver across the PWA — the call-site "
          "matcher has gone blind and the comparisons below would pass on nothing (#158)." % len(calls))
 
-undeclared = sorted(n for n in calls if n not in declared and n not in PWA_CALLS_NOT_DECLARED)
+for name in sorted(PROVIDED_BY_OTHER_BRIDGE):
+    if name in declared:
+        fail("PROVIDED_BY_OTHER_BRIDGE lists %s, but BridgeInjection.swift now declares it: drop "
+             "the entry, it is an iOS name now and the checks below must see it (#977)." % name)
+    if name not in calls:
+        fail("PROVIDED_BY_OTHER_BRIDGE lists %s, which no PWA call site names any more: drop "
+             "the entry (#977)." % name)
+undeclared = sorted(n for n in calls if n not in declared and n not in PWA_CALLS_NOT_DECLARED
+                    and n not in PROVIDED_BY_OTHER_BRIDGE)
 if undeclared:
     fail("the PWA calls %d name(s) on a window.Dobby receiver that BridgeInjection.swift does "
          "not declare: %s. Either it was renamed on the Apple side alone, or it was never added, "
