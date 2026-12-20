@@ -103,10 +103,23 @@ enum DiscReaderCheck {
         let c = BDMV.Playlist(number: 12, items: [.init(clip: "00012", stc: 0, inTime: 0, outTime: 880)], marks: [], ticks: 880,
                               streams: .init(video: [], audio: [.init(pid: 1, coding: 0x81, lang: "eng")], subs: []))
         check(BDMV.rankTitles([a, b, c]).main?.number == 11, "the pool's most common first audio ranks first")
+        check(BDMV.rankTitles([a, b, c]).titles.map(\.number) == [11], "one title per whole second")
         // The pool: a far shorter playlist in the pool's language does not beat the longest.
         let d = BDMV.Playlist(number: 13, items: [.init(clip: "00013", stc: 0, inTime: 0, outTime: 500)], marks: [], ticks: 500,
                               streams: .init(video: [], audio: [.init(pid: 1, coding: 0x81, lang: "eng")], subs: []))
-        check(BDMV.rankTitles([a, d, d]).main?.number == 10, "only playlists within 90% of the longest are in the pool")
+        let d2 = BDMV.Playlist(number: 15, items: [.init(clip: "00015", stc: 0, inTime: 0, outTime: 500)], marks: [], ticks: 500,
+                               streams: .init(video: [], audio: [.init(pid: 1, coding: 0x81, lang: "eng")], subs: []))
+        check(BDMV.rankTitles([a, d, d2]).main?.number == 10, "only playlists within 90% of the longest are in the pool")
+        // Clips in authored (ascending) order rank first; then many chapters over few when one side has under 2.
+        let desc = BDMV.Playlist(number: 20, items: [.init(clip: "00021", stc: 0, inTime: 0, outTime: 450), .init(clip: "00020", stc: 0, inTime: 0, outTime: 450)],
+                                 marks: [], ticks: 900, streams: .init())
+        let asc = BDMV.Playlist(number: 21, items: [.init(clip: "00022", stc: 0, inTime: 0, outTime: 450), .init(clip: "00023", stc: 0, inTime: 0, outTime: 450)],
+                                marks: [], ticks: 900, streams: .init())
+        check(BDMV.rankTitles([desc, asc]).main?.number == 21, "clips in ascending order rank first")
+        let bare = BDMV.Playlist(number: 30, items: [.init(clip: "00030", stc: 0, inTime: 0, outTime: 1000)], marks: [], ticks: 1000, streams: .init())
+        let marked = BDMV.Playlist(number: 31, items: [.init(clip: "00031", stc: 0, inTime: 0, outTime: 950)],
+                                   marks: (0..<8).map { .init(item: 0, time: $0 * 100) }, ticks: 950, streams: .init())
+        check(BDMV.rankTitles([bare, marked]).main?.number == 31, "many chapters beat a slightly longer playlist with one")
         // Chapters: a mark outside its item's in/out and a mark at the very end are not chapters.
         let e2 = BDMV.Playlist(number: 14, items: [.init(clip: "00014", stc: 0, inTime: 45000, outTime: 450_000)],
                                marks: [.init(item: 0, time: 90000), .init(item: 0, time: 9000), .init(item: 0, time: 450_000), .init(item: 3, time: 90000)],
@@ -202,6 +215,17 @@ enum DiscReaderCheck {
         do { _ = try await UDFImage.open(MemorySource(volumes: [Data(count: 4096)])); check(false, "a short image opens") }
         catch { check((error as? DiscError)?.reason == "udf-short", "a short image is udf-short (\(error))") }
         check(await BDMV.titles(MemoryFS()).error == "no-playlist", "a disc without playlists answers the error form")
+        // FIDs: a named parent entry and a nameless child are not listed; a UTF-16 name is; a directory flag is kept.
+        func fid(_ chars: UInt8, _ name: [UInt8], lbn: UInt8) -> [UInt8] {
+            var b = [UInt8](repeating: 0, count: (38 + name.count + 3) & ~3)
+            b[0] = 1; b[1] = 1 // tag 257
+            b[18] = chars; b[19] = UInt8(name.count); b[24] = lbn; b[28] = 1
+            b.replaceSubrange(38..<38 + name.count, with: name)
+            return b
+        }
+        let dir = fid(2 | 8, [8] + Array("UP".utf8), lbn: 1) + fid(0, [], lbn: 2) + fid(2, [16, 0, 0x42, 0, 0x44], lbn: 3) + fid(0, [8] + Array("x.m2ts".utf8), lbn: 4)
+        check(UDFImage.fids(dir) == [.init(name: "BD", icb: .init(ref: 1, lbn: 3), isDir: true), .init(name: "X.M2TS", icb: .init(ref: 1, lbn: 4), isDir: false)],
+              "FIDs: parent and nameless entries skipped, UTF-16 and 8-bit names upper-cased (\(UDFImage.fids(dir)))")
     }
 
     struct MemoryFS: DiscFileSystem {

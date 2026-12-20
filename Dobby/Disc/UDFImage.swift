@@ -16,7 +16,7 @@ actor UDFImage: DiscFileSystem {
     }
     private struct AD { let ref: Int; let lbn: Int; let length: Int; let sparse: Bool }
     private struct Entry { let fileType: Int; let size: Int; let ads: [AD]; let embedded: [UInt8]? }
-    private struct DirItem { let name: String; let icb: ICB; let isDir: Bool }
+    struct DirItem: Equatable { let name: String; let icb: ICB; let isDir: Bool }
 
     nonisolated let source: DiscByteSource
     private var cache: [Int: [UInt8]] = [:]
@@ -162,7 +162,11 @@ actor UDFImage: DiscFileSystem {
     private func items(_ icb: ICB) async throws -> [DirItem] {
         let dir = try await readEntry(icb)
         let file = DiscFile(size: Int64(dir.size), segments: dir.embedded == nil ? try extents(of: dir) : [], embedded: dir.embedded)
-        let data = try await read(file, max: Self.maxDirBytes)
+        return Self.fids(try await read(file, max: Self.maxDirBytes))
+    }
+
+    /// A directory's file identifiers: named children; the parent entry (characteristic 8) and nameless ones left out.
+    static func fids(_ data: [UInt8]) -> [DirItem] {
         var out: [DirItem] = []
         var p = 0
         while p + 38 <= data.count {
