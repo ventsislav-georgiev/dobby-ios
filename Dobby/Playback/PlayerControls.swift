@@ -23,7 +23,7 @@ final class PlayerControls: ObservableObject {
     /// The centred track sheets. Each case's rows and keys come from its component file
     /// (`sheetContent(_:)` / `sheetHandleKey(_:_:)` below dispatch to them).
     enum Sheet: String, Identifiable, CaseIterable {
-        case subtitles, audio, quality, speed, aspect, style
+        case subtitles, audio, quality, speed, chapters, aspect, style
         var id: String { rawValue }
     }
 
@@ -210,6 +210,7 @@ final class PlayerControls: ObservableObject {
         case .audio: return audioSheetContent()          // AudioSheet.swift (E4)
         case .quality: return qualitySheetContent()      // QualitySheet.swift (E4)
         case .speed: return speedSheetContent()          // MoreMenu.swift (E9)
+        case .chapters: return chaptersSheetContent()    // MoreMenu.swift (#977)
         case .aspect: return aspectSheetContent()        // AspectSheet.swift (E7)
         case .style: return styleSheetContent()          // StyleSheet.swift (E5)
         }
@@ -221,6 +222,7 @@ final class PlayerControls: ObservableObject {
         case .audio: return audioSheetHandleKey(key)
         case .quality: return qualitySheetHandleKey(key)
         case .speed: return speedSheetHandleKey(key)
+        case .chapters: return chaptersSheetHandleKey(key)
         case .aspect: return aspectSheetHandleKey(key)
         case .style: return styleSheetHandleKey(key)
         }
