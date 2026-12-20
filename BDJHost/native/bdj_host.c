@@ -1,0 +1,56 @@
+/* #983: JNI_CreateJavaVM in-process with the BD-J layer (see bdj_host.h). The options are what the Android build's
+ * desktop harness passes to java (scripts/disc-host.sh): --patch-module java.base=<layer>, then jvm-ios.args, one
+ * option per line in the single-string form JNI takes (--add-exports=java.base/<pkg>=ALL-UNNAMED). */
+#include "bdj_host.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_OPTS 512
+
+static char *join(const char *a, const char *b, const char *c) {
+    size_t n = strlen(a) + strlen(b) + (c ? strlen(c) : 0) + 1;
+    char *s = malloc(n);
+    if (s) snprintf(s, n, "%s%s%s", a, b, c ? c : "");
+    return s;
+}
+
+jint dobby_bdj_create_vm(const char *bdj_dir, const char *extra_cp, JavaVM **vm, JNIEnv **env, char *err, size_t errlen) {
+    JavaVMOption opts[MAX_OPTS];
+    char *owned[MAX_OPTS];
+    int n = 0, o = 0;
+    jint rc = -100;
+    if (!bdj_dir || !vm || !env) { snprintf(err, errlen, "no bdj dir"); return rc; }
+    char *path = join(bdj_dir, "/jvm-ios.args", NULL);
+    FILE *f = path ? fopen(path, "r") : NULL;
+    free(path);
+    if (!f) { snprintf(err, errlen, "no jvm-ios.args in %s", bdj_dir); return rc; }
+    char *cp = join("-Djava.class.path=", bdj_dir, "/bdj-host.jar");
+    if (cp && extra_cp) { char *c2 = join(cp, ":", extra_cp); free(cp); cp = c2; }
+    owned[o++] = cp;
+    owned[o++] = join("--patch-module=java.base=", bdj_dir, "/layer-native.jar");
+    for (int i = 0; i < o; i++) opts[n++].optionString = owned[i];
+    static char *fixed[] = {"-Xmx192m", "-Xss1m", "-Dorg.videolan.bdj.nosecuritymanager=true", "-Dfile.encoding=UTF-8"};
+    for (size_t i = 0; i < sizeof fixed / sizeof *fixed; i++) opts[n++].optionString = fixed[i];
+    char line[1024];
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!line[0] || line[0] == '#') continue;
+        if (n >= MAX_OPTS) { snprintf(err, errlen, "jvm-ios.args: more than %d options", MAX_OPTS); goto out; }
+        owned[o] = strdup(line);
+        opts[n++].optionString = owned[o++];
+    }
+    for (int i = 0; i < n; i++) {
+        if (!opts[i].optionString) { snprintf(err, errlen, "out of memory"); goto out; }
+        opts[i].extraInfo = NULL;
+    }
+    JavaVMInitArgs args = {.version = JNI_VERSION_1_8, .nOptions = n, .options = opts, .ignoreUnrecognized = JNI_FALSE};
+    rc = JNI_CreateJavaVM(vm, (void **)env, &args);
+    if (rc != JNI_OK) { snprintf(err, errlen, "JNI_CreateJavaVM rc=%d", (int)rc); goto out; }
+    rc = dobby_bdj_register_media(*env);
+    if (rc != JNI_OK) snprintf(err, errlen, "RegisterNatives HostMedia rc=%d", (int)rc);
+out:
+    fclose(f);
+    for (int i = 0; i < o; i++) free(owned[i]);
+    return rc;
+}

@@ -1,0 +1,13 @@
+--- a/java-j2me/java/awt/BDToolkit.java
++++ b/java-j2me/java/awt/BDToolkit.java
+@@ -34,8 +34,7 @@
+     }
+ 
+     public void sync() {
+-        Window window = ((BDGraphicsDevice)getLocalGraphicsEnvironment().getDefaultScreenDevice()).getWindow();
+-        if (window instanceof BDRootWindow)
+-            ((BDRootWindow)window).sync();
++        /* as java-j2se/java/awt/BDToolkit.java: the root window is the GUIManager singleton */
++        org.videolan.GUIManager.getInstance().sync();
+     }
+ }

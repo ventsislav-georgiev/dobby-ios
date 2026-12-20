@@ -1,0 +1,168 @@
+--- a/java/org/videolan/VFSCache.java
++++ b/java/org/videolan/VFSCache.java
+@@ -83,6 +83,19 @@
+      */
+     private volatile DiscVfs discVfs = null;
+ 
++    /*
++     * Dobby #924: on a disc held as separate files (a BDMV folder, one link per file) each small file costs a round
++     * trip, and an Xlet reads a listed directory's files one after the other (44 playlists, ~1.8 s on the Mac
++     * harness). DiscVfs prefetches a listed directory's small files and LazyDiscCopy the small BDMV/JAR data files,
++     * DISC_COPIES at a time in the background; a read waits for its own file only.
++     */
++    static final int DISC_COPIES = 6;
++
++    /* a copy on a prefetch thread (DiscCopyGate) */
++    private static boolean ahead() {
++        return Thread.currentThread().getName().indexOf("-prefetch-") >= 0;
++    }
++
+     private void startDiscVfs() {
+         if (!cacheAll || !"true".equals(System.getProperty("org.videolan.bdj.nosecuritymanager")))
+             return;
+@@ -95,10 +108,14 @@
+                 long t0 = System.currentTimeMillis();
+                 boolean ok = cacheFile(relPath, cacheRoot + relPath);
+                 if (ok)
+-                    logger.info("copied " + relPath + " on access in " + (System.currentTimeMillis() - t0) + " ms");
++                    logger.info("copied " + relPath + (ahead() ? " ahead" : " on access") + " in " + (System.currentTimeMillis() - t0) + " ms");
+                 return ok;
+             }
+-        });
++
++            public long size(String relPath) { // Dobby #924: the prefetch copies small files only
++                return Libbluray.bdRomFileSize(relPath);
++            }
++        }, DISC_COPIES);
+         discVfs = d;
+         DiscVfs.activate(d);
+     }
+@@ -384,8 +401,8 @@
+             String bdjo = "BDMV" + File.separator + "BDJO";
+             String[] names = sorted(Libbluray.listBdFiles(bdjo, true));
+             md.update(("dir " + bdjo + " " + (names == null ? -1 : names.length) + "\n").getBytes("UTF-8"));
+-            for (int i = 0; names != null && i < names.length; i++)
+-                digestBytes(md, bdjo + File.separator + names[i], tmpDir);
++            if (names != null)
++                digestBytesAll(md, bdjo, names, tmpDir); // Dobby #924: side by side, digested in order
+             long t2 = System.currentTimeMillis();
+             if (!digestSizes(md, "BDMV" + File.separator + "JAR"))
+                 return null;
+@@ -410,7 +427,64 @@
+ 
+     /* one small disc file's name, length and bytes (an absent file counts as length -1) */
+     private static void digestBytes(java.security.MessageDigest md, String relPath, File tmpDir) throws IOException {
+-        File tmp = new File(tmpDir, "key");
++        digestData(md, relPath, readSmall(relPath, new File(tmpDir, "key")));
++    }
++
++    /*
++     * Dobby #924: the BDJO files read side by side, DISC_COPIES at a time, then digested in order (the key is the same):
++     * on a disc held as separate files each is a round trip (3 files, ~240 ms one by one on the Mac harness).
++     */
++    private static void digestBytesAll(java.security.MessageDigest md, final String relDir, final String[] names,
++                                       final File tmpDir) throws IOException {
++        final byte[][] data = new byte[names.length][];
++        final IOException[] err = new IOException[1];
++        final int[] next = new int[1];
++        Runnable each = new Runnable() {
++            public void run() {
++                while (true) {
++                    int i;
++                    synchronized (next) {
++                        if (next[0] >= names.length || err[0] != null)
++                            return;
++                        i = next[0]++;
++                    }
++                    try {
++                        data[i] = readSmall(relDir + File.separator + names[i], new File(tmpDir, "key-" + i));
++                    } catch (IOException e) {
++                        synchronized (next) {
++                            err[0] = e;
++                        }
++                    }
++                }
++            }
++        };
++        int n = Math.min(DISC_COPIES, names.length);
++        Thread[] threads = new Thread[Math.max(0, n - 1)];
++        for (int t = 0; t < threads.length; t++) {
++            threads[t] = new Thread(each, "dobby-disc-key-" + t);
++            threads[t].start();
++        }
++        each.run();
++        boolean interrupted = false;
++        for (int t = 0; t < threads.length; t++) {
++            while (threads[t].isAlive()) {
++                try {
++                    threads[t].join();
++                } catch (InterruptedException e) {
++                    interrupted = true;
++                }
++            }
++        }
++        if (interrupted)
++            Thread.currentThread().interrupt();
++        if (err[0] != null)
++            throw err[0];
++        for (int i = 0; i < names.length; i++)
++            digestData(md, relDir + File.separator + names[i], data[i]);
++    }
++
++    /* a small disc file's bytes through tmp, or null when it is absent */
++    private static byte[] readSmall(String relPath, File tmp) throws IOException {
+         tmp.delete();
+         byte[] data = null;
+         if (Libbluray.cacheBdRomFile(relPath, tmp.getPath())) {
+@@ -425,6 +499,10 @@
+             }
+         }
+         tmp.delete();
++        return data;
++    }
++
++    private static void digestData(java.security.MessageDigest md, String relPath, byte[] data) throws IOException {
+         md.update(("file " + relPath + " " + (data == null ? -1 : data.length) + "\n").getBytes("UTF-8"));
+         if (data != null)
+             md.update(data);
+@@ -511,7 +589,7 @@
+                 long t0 = System.currentTimeMillis();
+                 boolean ok = cacheFile(relPath, cacheRoot + relPath);
+                 if (ok)
+-                    logger.info("copied " + relPath + " on demand in " + (System.currentTimeMillis() - t0) + " ms");
++                    logger.info("copied " + relPath + (ahead() ? " ahead" : " on demand") + " in " + (System.currentTimeMillis() - t0) + " ms");
+                 else
+                     logger.error("error caching " + relPath);
+                 return ok;
+@@ -519,13 +597,30 @@
+         });
+         lazy = c;
+         LazyDiscCopy.activate(c);
++        // Dobby #924: on a BDMV folder the small files (an Xlet's config, props and text) are copied ahead, DISC_COPIES
++        // at a time; a large one waits for its first read. Not on an image: they share its one stream with the jars
++        java.util.List small = new java.util.ArrayList();
++        for (int i = 0; i < files.size(); i++) {
++            long size = Libbluray.bdRomFileSize((String) files.get(i));
++            if (size >= 0 && size <= DiscVfs.PREFETCH_MAX)
++                small.add(files.get(i));
++        }
++        if (!small.isEmpty() && "true".equals(System.getProperty(FOLDER_PROPERTY)) && !"false".equals(System.getProperty(AHEAD_PROPERTY))) {
++            logger.info("copying " + small.size() + " small files under " + jarDir + " ahead, " + DISC_COPIES + " at a time");
++            c.prefetch(small);
++        }
+     }
+ 
++    static final String FOLDER_PROPERTY = "dobby.bdj.disc.folder"; // Dobby #924: the app sets "true" on a BDMV folder
++    static final String AHEAD_PROPERTY = "dobby.bdj.copy.ahead"; // "false": the small BDMV/JAR files wait for their first read
++
+     /* the session ends: no copy after this, and one in flight ends before the disc closes under it */
+     void stopCopy() {
+         DiscVfs d = discVfs; // Dobby #923
+-        if (d != null)
++        if (d != null) {
+             DiscVfs.deactivate(d);
++            d.stop(); // Dobby #924: its prefetch ends, a copy in flight is done before the disc closes
++        }
+         LazyDiscCopy c = lazy;
+         if (c == null)
+             return;

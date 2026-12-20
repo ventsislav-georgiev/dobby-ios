@@ -1,0 +1,323 @@
+--- a/java/java/awt/BDRootWindow.java
++++ m/java/java/awt/BDRootWindow.java
+@@ -175,6 +175,7 @@
+     }
+ 
+     public void setVisible(boolean visible) {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("BDRootWindow.setVisible " + visible);
+ 
+         super.setVisible(visible);
+ 
+--- a/java/javax/media/Manager.java
++++ m/java/javax/media/Manager.java
+@@ -41,6 +41,7 @@
+     public static Player createPlayer(MediaLocator sourceLocator)
+             throws IOException, NoPlayerException {
+         final String protocol = sourceLocator.getProtocol();
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("Manager.createPlayer scheme=" + protocol);
+         final Vector dataSourceList = getDataSourceList(protocol);
+         for (int i = 0; i < dataSourceList.size(); ++i) {
+             String dataSourceClassName = (String) dataSourceList.get(i);
+@@ -104,6 +105,7 @@
+     public static DataSource createDataSource(MediaLocator sourceLocator)
+             throws IOException, NoDataSourceException {
+         final String protocol = sourceLocator.getProtocol();
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("Manager.createDataSource scheme=" + protocol);
+         final Vector dataSourceList = getDataSourceList(protocol);
+         for (int i = 0; i < dataSourceList.size(); ++i) {
+             String dataSourceClassName = (String) dataSourceList.get(i);
+--- a/java/javax/tv/util/TVTimerImpl.java
++++ m/java/javax/tv/util/TVTimerImpl.java
+@@ -34,6 +34,7 @@
+ 
+     public TVTimerSpec scheduleTimerSpec(final TVTimerSpec spec)
+             throws TVTimerScheduleFailedException {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("TVTimer.schedule " + (spec == null ? "null" : "delay=" + spec.getTime() + " repeat=" + spec.isRepeat() + " abs=" + spec.isAbsolute()));
+         if (spec == null) {
+             throw new TVTimerScheduleFailedException("TVTimerSpec is null");
+         }
+--- a/java/org/bluray/ti/selection/TitleContextImpl.java
++++ m/java/org/bluray/ti/selection/TitleContextImpl.java
+@@ -98,6 +98,7 @@
+     }
+ 
+     public void select(Service service) throws SecurityException {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("TitleContext.select " + (service == null ? "null" : service.getName()));
+         logger.info("select(" + service.getName() + ")");
+         start((Title)service, true);
+     }
+--- a/java/org/dvb/application/AppsDatabase.java
++++ m/java/org/dvb/application/AppsDatabase.java
+@@ -56,6 +56,7 @@
+     }
+ 
+     public void addListener(AppsDatabaseEventListener listener) {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("AppsDatabase.addListener " + org.videolan.ArtTrace.cls(listener));
+         listeners.add(listener);
+     }
+ 
+--- a/java/org/dvb/event/EventManager.java
++++ m/java/org/dvb/event/EventManager.java
+@@ -61,6 +61,13 @@
+ 
+     public boolean addUserEventListener(UserEventListener listener, ResourceClient client, UserEventRepository userEvents)
+         throws IllegalArgumentException {
++        boolean r = addUserEventListener0(listener, client, userEvents);
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("EventManager.addUserEventListener exclusive -> " + r);
++        return r;
++    }
++
++    private boolean addUserEventListener0(UserEventListener listener, ResourceClient client, UserEventRepository userEvents)
++        throws IllegalArgumentException {
+         if (client == null)
+             throw new IllegalArgumentException();
+         BDJXletContext context = BDJXletContext.getCurrentContext();
+@@ -74,6 +81,7 @@
+     }
+ 
+     public void addUserEventListener(UserEventListener listener, UserEventRepository userEvents) {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("EventManager.addUserEventListener shared " + org.videolan.ArtTrace.cls(listener));
+         if (listener == null || userEvents == null)
+             throw new NullPointerException();
+         BDJXletContext context = BDJXletContext.getCurrentContext();
+--- a/java/org/dvb/event/UserEventRepository.java
++++ m/java/org/dvb/event/UserEventRepository.java
+@@ -32,6 +32,7 @@
+     }
+ 
+     public void addUserEvent(UserEvent event) {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("UserEventRepository.add " + (event == null ? "null" : event.getFamily() + "/" + event.getCode()));
+         if (contains(event)) {
+             return;
+         }
+--- a/java/org/havi/ui/HScene.java
++++ m/java/org/havi/ui/HScene.java
+@@ -381,6 +381,7 @@
+     }
+ 
+     public void setVisible(boolean visible) {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("HScene.setVisible " + visible);
+         if (visible == isVisible())
+             return;
+         super.setVisible(visible);
+--- a/java/org/havi/ui/HSceneFactory.java
++++ m/java/org/havi/ui/HSceneFactory.java
+@@ -66,6 +66,12 @@
+ 
+     public HScene getDefaultHScene(HScreen screen)
+     {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("HSceneFactory.getDefaultHScene");
++        return getDefaultHScene0(screen);
++    }
++
++    private HScene getDefaultHScene0(HScreen screen)
++    {
+         synchronized(HSceneFactory.class) {
+             if (defaultHScene == null) {
+                 defaultHScene = new HScene();
+--- a/java/org/videolan/BDJAppProxy.java
++++ m/java/org/videolan/BDJAppProxy.java
+@@ -84,6 +84,7 @@
+     }
+ 
+     public void start(String[] args) {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("AppProxy.start " + who() + " args=" + (args == null ? 0 : args.length));
+         AppCommand cmd = new AppCommand(AppCommand.CMD_START, args);
+         synchronized (cmds) {
+             cmds.addLast(cmd);
+@@ -92,6 +93,7 @@
+     }
+ 
+     public void stop(boolean force, int timeout) {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("AppProxy.stop " + who() + " force=" + force);
+         AppCommand cmd = new AppCommand(AppCommand.CMD_STOP, Boolean.valueOf(force));
+         synchronized (cmds) {
+             cmds.addLast(cmd);
+@@ -109,6 +111,7 @@
+     }
+ 
+     public void pause() {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("AppProxy.pause " + who());
+         AppCommand cmd = new AppCommand(AppCommand.CMD_PAUSE, null);
+         synchronized (cmds) {
+             cmds.addLast(cmd);
+@@ -117,6 +120,7 @@
+     }
+ 
+     public void resume() {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("AppProxy.resume " + who());
+         AppCommand cmd = new AppCommand(AppCommand.CMD_RESUME, null);
+         synchronized (cmds) {
+             cmds.addLast(cmd);
+@@ -155,7 +159,12 @@
+         context.release();
+     }
+ 
++    private String who() {
++        return context.getXletProperty("org.dvb.application.appid") + " state=" + state;
++    }
++
+     public void addAppStateChangeEventListener(AppStateChangeEventListener listener) {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("AppProxy.addListener " + who() + " " + ArtTrace.cls(listener));
+         synchronized (listeners) {
+             listeners.add(listener);
+         }
+@@ -176,6 +185,7 @@
+         AppStateChangeEvent event = new AppStateChangeEvent(
+                 (AppID)context.getXletProperty("org.dvb.application.appid"),
+                 fromState, toState, this, hasFailed);
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("AppStateChange " + who() + " " + fromState + "->" + toState + " failed=" + hasFailed + " listeners=" + list.size());
+         for (int i = 0; i < list.size(); i++)
+             ((AppStateChangeEventListener)list.get(i)).stateChange(event);
+     }
+@@ -249,7 +259,9 @@
+             try {
+                 createStorage();
+ 
++                long t0 = System.currentTimeMillis();
+                 xlet.initXlet(context);
++                if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("initXlet returned " + who() + " ms=" + (System.currentTimeMillis() - t0));
+                 state = PAUSED;
+                 return true;
+             } catch (Throwable e) {
+@@ -267,6 +279,7 @@
+             try {
+                 if (args != null)
+                     context.setArgs(args);
++                if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("startXlet " + who());
+                 xlet.startXlet();
+                 state = STARTED;
+                 return true;
+@@ -318,6 +331,7 @@
+     private boolean doResume() {
+         if (state == PAUSED) {
+             try {
++                if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("startXlet " + who());
+                 xlet.startXlet();
+                 state = STARTED;
+                 return true;
+--- a/java/org/videolan/BDJAppsDatabase.java
++++ m/java/org/videolan/BDJAppsDatabase.java
+@@ -75,6 +75,12 @@
+     }
+ 
+     public AppAttributes getAppAttributes(AppID key) {
++        AppAttributes a = getAppAttributes0(key);
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("AppsDatabase.getAppAttributes " + key + " -> " + (a == null ? "null" : "found"));
++        return a;
++    }
++
++    private AppAttributes getAppAttributes0(AppID key) {
+         synchronized (appTableLock) {
+             if (appTable != null)
+                 for (int i = 0; i < size(); i++)
+@@ -85,6 +91,12 @@
+     }
+ 
+     public AppProxy getAppProxy(AppID key) {
++        AppProxy p = getAppProxy0(key);
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("AppsDatabase.getAppProxy " + key + " -> " + (p == null ? "null" : "state=" + p.getState()));
++        return p;
++    }
++
++    private AppProxy getAppProxy0(AppID key) {
+         synchronized (appTableLock) {
+             if ((appTable != null) && (appProxys != null))
+                 for (int i = 0; i < size(); i++)
+--- a/java/org/videolan/BDJXletContext.java
++++ m/java/org/videolan/BDJXletContext.java
+@@ -132,18 +132,21 @@
+     }
+ 
+     public void notifyDestroyed() {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("XletContext.notifyDestroyed " + appid);
+         AppProxy proxy = AppsDatabase.getAppsDatabase().getAppProxy(appid);
+         if (proxy instanceof BDJAppProxy)
+             ((BDJAppProxy)proxy).notifyDestroyed();
+     }
+ 
+     public void notifyPaused() {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("XletContext.notifyPaused " + appid);
+         AppProxy proxy = AppsDatabase.getAppsDatabase().getAppProxy(appid);
+         if (proxy instanceof BDJAppProxy)
+             ((BDJAppProxy)proxy).notifyPaused();
+     }
+ 
+     public void resumeRequest() {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("XletContext.resumeRequest " + appid);
+         AppProxy proxy = AppsDatabase.getAppsDatabase().getAppProxy(appid);
+         if (proxy instanceof BDJAppProxy)
+             ((BDJAppProxy)proxy).resume();
+--- a/java/org/videolan/IxcRegistryImpl.java
++++ m/java/org/videolan/IxcRegistryImpl.java
+@@ -245,6 +245,7 @@
+                 throw new RemoteException("calling xlet destroyed during remote execution");
+             }
+             if (remoteMethod.exception != null) {
++                if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("Ixc.invoke " + method.getName() + " threw " + remoteMethod.exception);
+                 Debug("Exception in remote thread");
+                 if (remoteMethod.exception instanceof InvocationTargetException) {
+                     throw ((InvocationTargetException)remoteMethod.exception).getTargetException();
+@@ -254,6 +255,7 @@
+             }
+ 
+             Object result = remoteMethod.retInCaller;
++            if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("Ixc.invoke " + method.getName() + " -> " + ArtTrace.cls(result));
+             TRACE("RPC return " + result);
+             return result;
+         }
+--- a/java/org/videolan/Libbluray.java
++++ m/java/org/videolan/Libbluray.java
+@@ -476,6 +476,7 @@
+ 
+     /* called by BDJLoader to select HDMV title */
+     protected static boolean selectHdmvTitle(int title) {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("selectHdmvTitle " + title);
+         return selectTitleN(nativePointer, title) == 1 ? true : false;
+     }
+ 
+@@ -590,6 +591,7 @@
+      */
+ 
+     public static boolean selectPlaylist(int playlist, int playitem, int playmark, long time) {
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("selectPlaylist " + playlist + " item=" + playitem + " mark=" + playmark + " time=" + time);
+         if (playlist < 0)
+             throw new IllegalArgumentException("Playlist cannot be negative");
+ 
+@@ -663,6 +665,7 @@
+      */
+ 
+     public static void writeGPR(int num, int value) {
++        if (org.videolan.ArtTrace.sink != null) ArtTrace.reg("writeGPR", num, value);
+         int ret = writeRegN(nativePointer, 0, num, value, 0xffffffff);
+ 
+         if (ret == -1)
+@@ -674,6 +677,7 @@
+     }
+ 
+     public static void writePSR(int num, int value, int psr_value_mask) {
++        if (org.videolan.ArtTrace.sink != null) ArtTrace.reg("writePSR", num, value);
+         int ret = writeRegN(nativePointer, 1, num, value, psr_value_mask);
+ 
+         if (ret == -1)
+@@ -684,14 +688,18 @@
+         if (num < 0 || (num >= 4096))
+             throw new IllegalArgumentException("Invalid GPR");
+ 
+-        return readRegN(nativePointer, 0, num);
++        int v = readRegN(nativePointer, 0, num);
++        if (org.videolan.ArtTrace.sink != null) ArtTrace.reg("readGPR", num, v);
++        return v;
+     }
+ 
+     public static int readPSR(int num) {
+         if (num < 0 || (num >= 128))
+             throw new IllegalArgumentException("Invalid PSR");
+ 
+-        return readRegN(nativePointer, 1, num);
++        int v = readRegN(nativePointer, 1, num);
++        if (org.videolan.ArtTrace.sink != null) ArtTrace.reg("readPSR", num, v);
++        return v;
+     }
+ 
+     /*

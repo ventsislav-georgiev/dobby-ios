@@ -1,0 +1,18 @@
+--- a/java/java/awt/BDWindowGraphics.java
++++ b/java/java/awt/BDWindowGraphics.java
+@@ -158,6 +158,15 @@
+         }
+     }
+ 
++    /* ART (patches/0005): text from org.videolan.ArtFonts reaches the window like freetype text does */
++    void drawStringArt(Object face, String string, int x, int y, int rgb) {
++        if (window == null) return;
++        synchronized (window) {
++            super.drawStringArt(face, string, x, y, rgb);
++            window.notifyChanged();
++        }
++    }
++
+     public void dispose() {
+         super.dispose();
+         window = null;

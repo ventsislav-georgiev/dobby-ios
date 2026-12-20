@@ -1,0 +1,15 @@
+--- a/java/org/videolan/Libbluray.java
++++ b/java/org/videolan/Libbluray.java
+@@ -133,6 +133,12 @@
+     }
+ 
+     private static void setSecurityManager(SecurityManager sm) throws Exception {
++        /* ART has no SecurityManager (System.setSecurityManager(non-null) throws, and the Java >= 18
++         * fallback below reflects into JDK internals). The BD-J sandbox there is the separate process. */
++        if (Boolean.getBoolean("org.videolan.bdj.nosecuritymanager")) {
++            System.err.println("SecurityManager disabled (org.videolan.bdj.nosecuritymanager)");
++            return;
++        }
+         try {
+             System.setSecurityManager(sm);
+             return;
