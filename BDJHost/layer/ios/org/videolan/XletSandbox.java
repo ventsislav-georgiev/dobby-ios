@@ -22,6 +22,8 @@ public final class XletSandbox {
     /** libbluray's own cache of the disc's files (CacheDir: java.io.tmpdir/libbluray-bdj-cache, fixed for the process),
      *  read and written; taken when the host installs the sandbox, before disc code could change java.io.tmpdir. */
     private static final String LAYER_CACHE = layerCache();
+    /** The runtime image (java.home), canonical; taken at install, as LAYER_CACHE. */
+    private static final String RUNTIME = runtime();
 
     private XletSandbox() {}
 
@@ -52,7 +54,46 @@ public final class XletSandbox {
 
     /** Before a native library load that is not linked into the app (bdj_sandbox.c). */
     static void checkNative(String name) {
-        if (discCode()) throw new UnsatisfiedLinkError("xlet-sandbox: no native code from a disc: " + name);
+        if (!discCode()) return;
+        // the runtime's own libraries (java.home, read only to disc code) still load: the JDK loads some lazily on
+        // whichever thread first needs them (libjimage on the Mac run), and refusing one breaks the JDK for the whole VM
+        try {
+            if (name != null && under(new File(name).getCanonicalPath(), new String[] {RUNTIME})) return;
+        } catch (IOException e) {
+            // refused below
+        }
+        throw new UnsatisfiedLinkError("xlet-sandbox: no native code from a disc: " + name);
+    }
+
+    /**
+     * A file disc code hands to a layer API that would open it later, on a layer thread with no disc frame on the
+     * stack (an image by name or URL: java.awt.BDToolkitBase, BDJHost/layer/ios-patches): read now, on the caller's
+     * thread, where the file hooks see the disc code; null when the caller is not disc code (the layer opens it as
+     * before). A refusal throws the sandbox's SecurityException; a read error gives no bytes (the image fails to
+     * decode, as a missing file does). Reading at the call also leaves no window to swap the file after a check.
+     */
+    public static byte[] readNow(String path) {
+        if (path == null || !discCode()) return null;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(path)) {
+            return in.readAllBytes();
+        } catch (IOException e) {
+            return new byte[0];
+        }
+    }
+
+    /** {@link #readNow(String)} for a URL: opened now, on the caller's thread. */
+    public static byte[] readNow(java.net.URL url) {
+        if (url == null || !discCode()) return null;
+        try (java.io.InputStream in = url.openStream()) {
+            return in.readAllBytes();
+        } catch (IOException e) {
+            return new byte[0];
+        }
+    }
+
+    /** A file disc code names to a layer API that reads it natively (java.awt.Font.createFont): refused outside. */
+    public static void checkRead(String path) {
+        check(path, false);
     }
 
     /** {@code path} is under a root, after "..", "." and symbolic links are resolved. */
@@ -73,6 +114,14 @@ public final class XletSandbox {
             return new File(System.getProperty("java.io.tmpdir"), "libbluray-bdj-cache").getCanonicalPath();
         } catch (IOException e) {
             return "/nonexistent/libbluray-bdj-cache";
+        }
+    }
+
+    private static String runtime() {
+        try {
+            return new File(System.getProperty("java.home")).getCanonicalPath();
+        } catch (IOException | NullPointerException e) {
+            return "/nonexistent/java.home";
         }
     }
 

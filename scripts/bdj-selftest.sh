@@ -18,6 +18,8 @@ SRC="BDJHost/native/bdj_host.c BDJHost/native/host_media.c BDJHost/native/bdj_sa
 FW="-framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO"
 for f in layer-native.jar jvm-ios.args bdj-host.jar bdj-selftest.jar; do [ -f "$BDJ/$f" ] || { echo "no $BDJ/$f: run scripts/build-bdj-layer-ios.sh" >&2; exit 1; }; done
 /bin/rm -rf "${RUN:?}"; mkdir -p "$RUN/bdj"; cp "$BDJ"/*.jar "$BDJ"/jvm-ios.args "$RUN/bdj/"
+# the self-test only: BdjSelfTest makes an Xlet thread group (org.videolan.BDJThreadGroup) for the thread-group case
+echo "--add-opens=java.base/org.videolan=ALL-UNNAMED" >> "$RUN/bdj/jvm-ios.args"
 if [ "$MODE" = mac ]; then
   JDK="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}"
   [ -d "$JDK/libexec/openjdk.jdk" ] && JDK=$JDK/libexec/openjdk.jdk/Contents/Home  # a Homebrew prefix

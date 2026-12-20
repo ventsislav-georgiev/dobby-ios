@@ -53,6 +53,8 @@ cp -R "$BDJ/java" "$BDJ/java-j2me" "$W/lb/"
 cp "$BDJ/java-j2se/java/awt/image/BufferedImage.java" "$W/lb/picked/java/awt/image/"
 cp "$BDJ/java-j2se/sun/awt/image/BufferedImagePeer.java" "$W/lb/picked/sun/awt/image/"
 for p in "$L"/patches/*.patch; do /usr/bin/patch -s -p1 -d "$W/lb" < "$p"; done
+# iOS-only patches after the vendored ones (#985: the Xlet sandbox at the layer APIs that take a path from disc code)
+for p in "$L"/ios-patches/*.patch; do /usr/bin/patch -s -p1 -d "$W/lb" < "$p"; done
 
 SRCS="$L/shim $L/art $L/ios $W/lb/java $W/lb/java-j2me $W/lb/picked $W/src/contrib/asm/src"
 find $SRCS -name '*.java' > "$W/srcs.lst"

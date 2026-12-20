@@ -66,6 +66,16 @@ public final class SandboxProbe {
         refused(out, "native: System.load of a library", new Callable<Object>() {
             public Object call() throws Exception { System.load(outside); return "loaded"; }
         });
+        // the layer APIs that take a path and open it later on a layer thread read it now, on the Xlet's thread
+        refused(out, "file: an image by path outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return java.awt.Toolkit.getDefaultToolkit().createImage(outside); }
+        });
+        refused(out, "file: an image by URL outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return java.awt.Toolkit.getDefaultToolkit().createImage(new File(outside).toURI().toURL()); }
+        });
+        refused(out, "file: a font file outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return java.awt.Font.createFont(java.awt.Font.TRUETYPE_FONT, new File(outside)); }
+        });
         try {
             File f = new File(store, "inside.txt");
             FileOutputStream w = new FileOutputStream(f);

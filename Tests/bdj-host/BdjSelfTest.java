@@ -67,6 +67,19 @@ public final class BdjSelfTest {
                 .invoke(null, store.getPath(), outside.getPath(), port);
             for (String s : lines) check(s.startsWith("PASS "), s.substring(5));
         }
+        // the thread-group rule: JDK-only code (no disc frame on the stack) on a thread in an Xlet's group is disc code
+        java.lang.reflect.Constructor<?> k = Class.forName("org.videolan.BDJThreadGroup")
+            .getDeclaredConstructor(String.class, Class.forName("org.videolan.BDJXletContext"));
+        k.setAccessible(true);
+        final Throwable[] got = new Throwable[1];
+        final java.io.File out = outside;
+        Thread t = new Thread((ThreadGroup) k.newInstance("sandbox-probe", null), () -> {
+            try { new java.io.FileInputStream(out).close(); } catch (Throwable e) { got[0] = e; }
+        });
+        t.start();
+        t.join();
+        check(got[0] != null && String.valueOf(got[0].getMessage()).contains("xlet-sandbox"),
+              "sandbox: a read on a thread in an Xlet's thread group" + (got[0] == null ? "" : " (" + got[0] + ")"));
         check(new String(java.nio.file.Files.readAllBytes(outside.toPath()), "UTF-8").equals("outside"),
               "sandbox: the host itself still reads outside the store");
     }

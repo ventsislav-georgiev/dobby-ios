@@ -355,7 +355,14 @@ if "        if discMenuKey(key) { return true }" not in ctl or "DiscMenuInput.ke
     fail("the key router must send keys to a live menu by DiscMenuInput.keyGoesToMenu")
 if "DiscMenuInput.tapGoesToMenu(live: playback.discMenu != nil, overlayShown: playback.discMenuOverlay != nil," not in bar:
     fail("a tap must reach a live menu by DiscMenuInput.tapGoesToMenu")
+bdj = open("Dobby/Disc/DiscBDJ.swift").read()
+session = open("Dobby/Disc/DiscMenuSession.swift").read()
+if "        return dobby_bdj_confine(disc.folder.path, nil) == JNI_OK\n" not in bdj:
+    fail("DiscBDJ.prepare must end by confining the disc's code to its store, and fail when it cannot (#985)")
+if "if info.bdj { guard DiscBDJ.prepare(bd) else { return nil } }" not in session:
+    fail("a BD-J disc must not play when DiscBDJ.prepare fails (#985: no store confinement, no BD-J)")
 print("PASS: the disc menu's rules are wired into the player, the titles answer, keys and taps (#978)")
+print("PASS: a BD-J disc plays only after its code is confined to the disc's store (#985)")
 DISCMENUWIRINGPY
 
 # #977 P3: the pure checks above guard only if the app calls them. Pin the wiring: each disc titles arm of
