@@ -201,6 +201,12 @@ jobs:
           brew install meson ninja pkgconf openjdk@21
           JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home" scripts/build-bluray-ios.sh
 
+      # #983: the BD-J layer jar and jvm-ios.args (the app bundles them, scripts/copy-bdj-layer.sh): libbluray's
+      # tarball (bluray-ios.lock) plus BDJHost/layer, javac only, seconds. ZeroJDK is not linked until P5, so the
+      # 40-minute scripts/build-jdk-ios.sh is not run here yet.
+      - name: Build the BD-J layer
+        run: JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home" scripts/build-bdj-layer-ios.sh
+
       - name: Generate Xcode project
         run: xcodegen generate
 
