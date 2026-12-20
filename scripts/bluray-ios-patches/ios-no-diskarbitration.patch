@@ -1,0 +1,35 @@
+# iOS build of libbluray 1.5.0: DiskArbitration is macOS only. libbluray's darwin build links it
+# (and builds file/mount_darwin.c on it) to map a mounted disc device to its mount point, which a
+# disc read through a read callback never needs; for the ios subsystems build the generic mount.c.
+diff -ru a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -52,7 +52,10 @@
+     test_args += '-D_POSIX_C_SOURCE=200809L'
+ endif
+ 
+-if host_machine.system() == 'darwin'
++if host_machine.system() == 'darwin' and host_machine.subsystem().startswith('ios')
++    # iOS has no DiskArbitration (only used to map a mounted device to its mount point).
++    extra_dependencies += dependency('appleframeworks', modules: ['CoreFoundation'])
++elif host_machine.system() == 'darwin'
+     extra_dependencies += dependency('appleframeworks',
+         modules: ['CoreFoundation', 'DiskArbitration'])
+ elif host_machine.system() == 'netbsd'
+diff -ru a/src/meson.build b/src/meson.build
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -77,8 +77,12 @@
+         'file/dirs_darwin.c',
+         'file/dl_posix.c',
+         'file/file_posix.c',
+-        'file/mount_darwin.c',
+     )
++    if host_machine.subsystem().startswith('ios')
++        libbluray_src += files('file/mount.c')
++    else
++        libbluray_src += files('file/mount_darwin.c')
++    endif
+ else
+     libbluray_src += files(
+         'file/dir_posix.c',

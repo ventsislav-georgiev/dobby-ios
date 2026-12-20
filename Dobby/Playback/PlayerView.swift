@@ -5,6 +5,7 @@ import os
 import AppKit
 #else
 import UIKit
+import GameController
 #endif
 
 /// Full-window native player with an Android-TV-style OSD. This file is the composition and
@@ -157,9 +158,20 @@ struct PlayerView: View {
                 .onFinish { _, err in   // #560: the end inside a running Next episode countdown is next
                     playback.onFinish(error: err, next: controls.skip.nextOnNaturalEnd(ref: playback.activeRef, failed: err != nil))
                 }
+                .overlay { discMenuPlane }                         // #978: on the video's own frame and zoom
                 .aspectTransform(controls)                         // AspectSheet.swift (E7, #477 reset)
                 .ignoresSafeArea()
                 .clipped()
+        }
+    }
+
+    /// #978: a live disc menu's graphics plane (1920x1080), fitted to the video's frame as the picture is.
+    @ViewBuilder private var discMenuPlane: some View {
+        if let menu = playback.discMenuOverlay {
+            Image(decorative: menu, scale: 1)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .allowsHitTesting(false)
         }
     }
 
@@ -332,9 +344,11 @@ private struct HardwareKeys: UIViewRepresentable {
             guard window != nil else { return }
             previous = UIResponder.dobbyCurrent
             becomeFirstResponder()
+            wirePads(true)
         }
 
         override func willMove(toWindow newWindow: UIWindow?) {
+            if newWindow == nil { wirePads(false) }
             if newWindow == nil, isFirstResponder { resignFirstResponder(); previous?.becomeFirstResponder() }
             super.willMove(toWindow: newWindow)
         }
@@ -355,7 +369,55 @@ private struct HardwareKeys: UIViewRepresentable {
             if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
         }
 
+        /// #978: a Siri Remote (or any press without a keyboard key) by its press type.
+        private static func pressKey(_ t: UIPress.PressType) -> OSDKey? {
+            switch t {
+            case .upArrow: return .up
+            case .downArrow: return .down
+            case .leftArrow: return .left
+            case .rightArrow: return .right
+            case .select: return .ret
+            case .menu: return .escape
+            case .playPause: return .space
+            default: return nil
+            }
+        }
+
+        /// #978: game controllers' d-pad, A (OK) and B (Back) into the same router.
+        private var padObserver: NSObjectProtocol?
+
+        private func wirePads(_ on: Bool) {
+            if let o = padObserver { NotificationCenter.default.removeObserver(o); padObserver = nil }
+            for c in GCController.controllers() { wire(c, on) }
+            guard on else { return }
+            padObserver = NotificationCenter.default.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] n in
+                guard let c = n.object as? GCController else { return }
+                MainActor.assumeIsolated { self?.wire(c, true) }
+            }
+        }
+
+        private func wire(_ c: GCController, _ on: Bool) {
+            guard let pad = c.extendedGamepad else { return }
+            guard on else {
+                pad.dpad.valueChangedHandler = nil; pad.buttonA.pressedChangedHandler = nil; pad.buttonB.pressedChangedHandler = nil
+                return
+            }
+            pad.dpad.valueChangedHandler = { [weak self] _, x, y in
+                guard let nav = DiscMenuInput.pad(x: x, y: y) else { return }
+                let key: OSDKey = nav == .up ? .up : nav == .down ? .down : nav == .left ? .left : .right
+                MainActor.assumeIsolated { _ = self?.onKey?(key, false) }
+            }
+            pad.buttonA.pressedChangedHandler = { [weak self] _, _, pressed in
+                MainActor.assumeIsolated { _ = self?.onKey?(.ret, !pressed) }
+            }
+            pad.buttonB.pressedChangedHandler = { [weak self] _, _, pressed in
+                guard pressed else { return }
+                MainActor.assumeIsolated { _ = self?.onKey?(.escape, false) }
+            }
+        }
+
         private func handle(_ press: UIPress, up: Bool) -> Bool {
+            if press.key == nil, let key = Self.pressKey(press.type) { return onKey?(key, up) ?? false }
             guard let k = press.key, k.modifierFlags.intersection([.command, .control]).isEmpty,
                   let key = Self.osdKey(k) else { return false }
             return onKey?(key, up) ?? false

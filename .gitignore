@@ -46,3 +46,6 @@ __pycache__/
 # #981: OpenJDK Zero for iOS (ZeroJDK.xcframework, jlinked runtime), built from the sources pinned
 # in jdk-ios.lock by scripts/build-jdk-ios.sh. Build output only, never committed.
 jdk-ios/
+
+# #978: libbluray + libudfread for iOS, built by scripts/build-bluray-ios.sh (output in Vendor/).
+bluray-ios/

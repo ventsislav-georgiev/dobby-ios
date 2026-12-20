@@ -90,10 +90,26 @@ enum DiscTitlesBridge {
     static func answer(_ r: DiscPlay.Request, makeSource: ([URL]) -> DiscByteSource) async -> BDMV.TitlesAnswer {
         do {
             guard let disc = try await DiscPlay.open(r, makeSource: makeSource) else { throw DiscError("not-a-disc") }
-            return await BDMV.titles(disc)
+            let titles = await BDMV.titles(disc)
+            guard titles.error == nil, DiscMenuRule.engine else { return titles }
+            // #978: the menu row (js/20 "Disc menu") shows for an HDMV disc where the engine plays it; the same rule
+            // libbluray's disc info gives the player, read from the disc's index and movie objects.
+            let flags = DiscMenuRule.answerFlags(await menuInfo(disc), engine: DiscMenuRule.engine)
+            return BDMV.TitlesAnswer(titles: titles.titles, hdmvMenu: flags.hdmvMenu, bdj: flags.bdj, error: nil)
         } catch {
             return BDMV.TitlesAnswer(titles: [], hdmvMenu: false, bdj: false, error: (error as? DiscError)?.reason ?? "io")
         }
+    }
+
+    /// The menu rule over BDMV/index.bdmv and BDMV/MovieObject.bdmv; nil when the index cannot be read.
+    static func menuInfo(_ disc: DiscFileSystem) async -> DiscMenuRule.Info? {
+        func bytes(_ p: String) async -> Data? {
+            guard let f = try? await disc.file(p),
+                  let b = try? await disc.read(f, max: BDMV.maxSmallFile) else { return nil }
+            return Data(b)
+        }
+        guard let index = await bytes("BDMV/index.bdmv") else { return nil }
+        return DiscMenuRule.info(index: index, movieObjects: await bytes("BDMV/MovieObject.bdmv"))
     }
 
     /// The script that hands the answer to the callback; nil for a name not of the page's form.

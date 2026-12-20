@@ -237,7 +237,13 @@ extension PlayerView {
                     else if tap.location.x < third { controls.seekKey(-1) }
                     else if tap.location.x >= 2 * third { controls.seekKey(1) }
                     else { controls.togglePlay() }
-                }.exclusively(before: TapGesture().onEnded {
+                }.exclusively(before: SpatialTapGesture().onEnded { tap in
+                    // #978: on a live disc menu's overlay a tap picks the button under it.
+                    if DiscMenuInput.tapGoesToMenu(live: playback.discMenu != nil, overlayShown: playback.discMenuOverlay != nil,
+                                                   controlsVisible: controls.visible || controls.anyLayerOpen) {
+                        playback.discMenuTap(tap.location, view: geo.size)
+                        return
+                    }
                     if !controls.closeTopLayer() { controls.okPress() }
                 }))
         }

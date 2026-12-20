@@ -34,6 +34,7 @@ extension PlayerControls {
             let r = playback?.player.playbackRate ?? 1
             return "Speed: " + (abs(r - 1) < 0.01 ? "Normal" : "\(trimRate(r))×")
         case .chapters: return "Chapters"
+        case .popupMenu: return "Pop-up menu"
         case .info: return L("Info: \(showInfo ? L("On") : L("Off"))")
         case .pauseOnOk: return L("Pause on OK: \(more.pauseOnOk ? L("On") : L("Off"))")
         }
@@ -47,6 +48,7 @@ extension PlayerControls {
         switch rows[idx] {
         case .speed: openSheet(.speed)
         case .chapters: openSheet(.chapters)
+        case .popupMenu: playback?.discMenuPopupPress(); moreOpen = false
         case .info: showInfo.toggle()
         case .pauseOnOk:
             more.togglePauseOnOk()
@@ -80,7 +82,7 @@ extension PlayerControls {
     var chapters: [Chapter] { playback?.player.playerLayer?.player.chapters ?? [] }
 
     /// The More menu's rows for this play.
-    var moreRows: [MoreMenuRow] { MoreMenuState.rows(hasChapters: !chapters.isEmpty) }
+    var moreRows: [MoreMenuRow] { MoreMenuState.rows(hasChapters: !chapters.isEmpty, discMenu: playback?.discMenu != nil) }
 
     /// One row per chapter, its number and start; the one playing is selected, a pick seeks to its start.
     func chaptersSheetContent() -> OSDSheetContent {

@@ -1,0 +1,10 @@
+# Pins for scripts/build-bluray-ios.sh (HDMV Blu-ray menus on iOS, #978). Same releases and sha256
+# as the Linux build (dobby linux/mpv/sources.lock). Sources only, built here; the script refuses a
+# tarball whose sha256 differs. Bump a pin by changing its url and sha256 together.
+udfread_url=https://download.videolan.org/pub/videolan/libudfread/libudfread-1.2.0.tar.xz
+udfread_sha256=bb477cbd4cfbfc7787d9d05b71ee5e70430f5cfebf1297497f7e83547958050f
+bluray_url=https://download.videolan.org/pub/videolan/libbluray/1.5.0/libbluray-1.5.0.tar.xz
+bluray_sha256=f676408e91a5d321abf8b8d4dfdae36205c297dab5c54c3ec519639025f474a2
+bluray_version=1.5.0
+# Lowest iOS the framework is built for (the project's deploymentTarget floor).
+ios_min=16.0
