@@ -131,6 +131,13 @@ struct PlayerView: View {
             guard v.startLocation.x < 24, v.translation.width > 50 else { return }
             _ = send(.escape, up: false)
         })
+        // #988: the player owns the whole screen while it is up: no status bar, and the home
+        // indicator auto-hides. Both are preferences of this view, so they lapse the moment the
+        // player leaves the tree and the page gets its status bar back. iPadOS 26 windowing has no
+        // public call to make a windowed scene full screen, so a window the user sized keeps its
+        // own controls; a full-screen window loses the status bar like any video app's.
+        .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
         #endif
         #if os(macOS)
         .onContinuousHover { phase in
