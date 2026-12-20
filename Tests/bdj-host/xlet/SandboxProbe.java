@@ -187,6 +187,35 @@ public final class SandboxProbe {
         refused(out, "mutate: an NIO owner outside the store", new Callable<Object>() {
             public Object call() throws Exception { return Files.setOwner(op, Files.getOwner(op)); }
         });
+        refused(out, "mutate: an NIO move of an outside file into the store", new Callable<Object>() {
+            public Object call() throws Exception { return Files.move(op, Paths.get(store, "stolen-nio.txt")); }
+        });
+        refused(out, "mutate: an NIO copy with attributes out of the store", new Callable<Object>() {
+            public Object call() throws Exception {
+                java.nio.file.Path m = Paths.get(store, "ca.txt");
+                Files.write(m, new byte[] {1});
+                return Files.copy(m, Paths.get(parent, "escape-clone.txt"), java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
+            }
+        });
+        refused(out, "mutate: the store folder itself", new Callable<Object>() {
+            public Object call() throws Exception { return new File(store).setLastModified(new File(store).lastModified()); }
+        });
+        refused(out, "mutate: an NIO no-follow time outside the store", new Callable<Object>() {
+            public Object call() throws Exception {
+                java.nio.file.attribute.FileTime t = Files.getLastModifiedTime(op);
+                Files.getFileAttributeView(op, java.nio.file.attribute.BasicFileAttributeView.class,
+                    java.nio.file.LinkOption.NOFOLLOW_LINKS).setTimes(t, null, null);
+                return "set";
+            }
+        });
+        refused(out, "mutate: NIO no-follow permissions of a runtime file", new Callable<Object>() {
+            public Object call() throws Exception {
+                java.nio.file.attribute.PosixFileAttributeView v = Files.getFileAttributeView(rt,
+                    java.nio.file.attribute.PosixFileAttributeView.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                v.setPermissions(v.readAttributes().permissions());
+                return "set";
+            }
+        });
         refused(out, "link: a hard link in the store to an outside file", new Callable<Object>() {
             public Object call() throws Exception { return Files.createLink(Paths.get(store, "new-hardlink"), op); }
         });
