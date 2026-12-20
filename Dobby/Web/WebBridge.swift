@@ -118,8 +118,10 @@ extension WebBridge: WKScriptMessageHandler {
                 let poster = env["DOBBY_SELFTEST_POSTER"] ?? ""
                 // #537: DOBBY_SELFTEST_START_MS resumes mid-file, the owner's usual open (demuxer seek at open).
                 let start = env["DOBBY_SELFTEST_START_MS"].flatMap(Int.init).map { "\"startMs\":\($0)," } ?? ""
+                // #977: DOBBY_SELFTEST_ISO=1 sends the URL as a disc image (isoUrl), the disc lane end to end.
+                let key = env["DOBBY_SELFTEST_ISO"] == "1" ? "isoUrl" : "url"
                 let json = """
-                {"ref":"selftest",\(start)"url":"\(u)","title":"selftest",\
+                {"ref":"selftest",\(start)"\(key)":"\(u)","title":"selftest",\
                 "artist":"selftest artist","album":"selftest album","poster":"\(poster)"}
                 """
                 if let req = PlayNativePayload.decode(json) { playback.play(req) }

@@ -59,11 +59,6 @@ struct PlayNativePayload: Decodable {
         }
     }
 
-    var disc: DiscPlay.Request {
-        DiscPlay.Request(isoUrl: isoUrl, isoFiles: isoFiles?.mapValues { FolderDisc.Entry(url: $0.url, size: $0.size) },
-                         isoMode: isoMode, isoPlaylist: isoPlaylist)
-    }
-
     /// One selectable quality: a video-only URL sharing the payload's audio stream.
     struct QualityOption: Decodable {
         let label: String?

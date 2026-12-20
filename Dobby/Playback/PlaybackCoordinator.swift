@@ -898,3 +898,12 @@ final class PreferredTrackOptions: KSOptions {
         TrackPreference.pick(tracks.map(\.languageCode), priority: audioPriority)
     }
 }
+
+// #977: the payload's disc keys as DiscPlay reads them. Here, not in PlayNativePayload.swift: the payload file is
+// built on its own by Tests/run-checks.sh (the #586 subtitle-mode check), without the Disc sources.
+extension PlayNativePayload {
+    var disc: DiscPlay.Request {
+        DiscPlay.Request(isoUrl: isoUrl, isoFiles: isoFiles?.mapValues { FolderDisc.Entry(url: $0.url, size: $0.size) },
+                         isoMode: isoMode, isoPlaylist: isoPlaylist)
+    }
+}
