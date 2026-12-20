@@ -1247,7 +1247,8 @@ def body_of(name):
 resets = ["options.hardwareDecode = KSOptions.hardwareDecode",
           "options.asynchronousDecompression = KSOptions.asynchronousDecompression",
           "options.videoFilters = []"]
-play = body_of("play")
+# #977: play() hands a disc payload to open() after resolving it; the resets live in open().
+play = body_of("open")
 for line in resets:
     if play.count("\n        %s\n" % line) != 1:
         fail("PlaybackCoordinator.play() no longer resets %r once at its top level before each open" % line)
@@ -1371,7 +1372,7 @@ src = {}
 for path in sorted(glob.glob("Dobby/**/*.swift", recursive=True)):
     src[path] = strip_swift(open(path).read(), path)
 pc = src["Dobby/Playback/PlaybackCoordinator.swift"]
-m = re.search(r"\n    func play\(", pc)
+m = re.search(r"\n    private func open\(", pc)
 end = re.search(r"\n    (?:private |static |@\w+ )*func ", pc[m.end():])
 play = pc[m.start():m.end() + end.start()]
 fix = "\n        KSOptions.preferredFrame = false\n"
