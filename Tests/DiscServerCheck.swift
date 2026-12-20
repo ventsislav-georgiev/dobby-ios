@@ -81,6 +81,10 @@ enum DiscServerCheck {
         check(!DiscHTTP.isLoopback(.ipv4(.broadcast)), "broadcast is refused")
         check(!DiscHTTP.isLoopback(.name("example.invalid", nil)), "a named host is refused")
         check(!DiscHTTP.isLoopback(.ipv6(.any)), "the IPv6 any address is refused")
+        check(DiscHTTP.admits(.hostPort(host: .ipv4(.loopback), port: 50000)), "a loopback peer is admitted")
+        check(!DiscHTTP.admits(.hostPort(host: .name("example.invalid", nil), port: 50000)), "a named peer is refused")
+        check(!DiscHTTP.admits(.service(name: "x", type: "_http._tcp", domain: "local", interface: nil)), "a service endpoint is refused")
+        check(!DiscHTTP.admits(.unix(path: "/x")), "a unix endpoint is refused")
     }
 
     static func concat() {
@@ -116,6 +120,7 @@ enum DiscServerCheck {
         check(Q(isoUrl: "https://h/d.iso", isoFiles: nil, isoMode: nil, isoPlaylist: nil).isDisc, "an image link is a disc")
         check(Q(isoUrl: nil, isoFiles: [:], isoMode: nil, isoPlaylist: nil).isDisc, "a folder map is a disc")
         check(!Q(isoUrl: "file:///d.iso", isoFiles: nil, isoMode: nil, isoPlaylist: nil).isDisc, "a file link is not a disc")
+        check(!Q(isoUrl: "ftp://h/d.iso", isoFiles: nil, isoMode: nil, isoPlaylist: nil).isDisc, "only http(s) image links are discs")
         check(!Q(isoUrl: nil, isoFiles: nil, isoMode: "largest", isoPlaylist: 1).isDisc, "no image and no folder is not a disc")
         check(Q(isoUrl: "https://h/d", isoFiles: nil, isoMode: nil, isoPlaylist: nil).mode == .main, "no pick is the main title")
         check(Q(isoUrl: "https://h/d", isoFiles: nil, isoMode: "title", isoPlaylist: 7).mode == .title(7), "Title N")

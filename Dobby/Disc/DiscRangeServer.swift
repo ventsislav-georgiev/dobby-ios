@@ -22,7 +22,6 @@ extension DiscFile {
             let lo = max(offset, at), hi = min(end, at + s.length)
             if lo < hi {
                 let part = try await source.read(volume: s.volume, offset: s.offset + (lo - at), length: Int(hi - lo))
-                guard part.count == Int(hi - lo) else { throw DiscError("short-read") }
                 out.append(part)
             }
             at += s.length
@@ -66,7 +65,7 @@ enum DiscHTTP {
     static func range(_ header: String?, size: Int64) -> Range {
         guard let header, header.lowercased().hasPrefix("bytes=") else { return .whole }
         let spec = header.dropFirst(6).trimmingCharacters(in: .whitespaces)
-        guard !spec.contains(","), let dash = spec.firstIndex(of: "-") else { return .whole }
+        guard let dash = spec.firstIndex(of: "-") else { return .whole }
         let a = spec[..<dash], b = spec[spec.index(after: dash)...]
         if a.isEmpty {
             guard let n = Int64(b), n >= 0 else { return .whole }
@@ -80,6 +79,12 @@ enum DiscHTTP {
             last = min(l, size - 1)
         }
         return first < size ? .part(first: first, last: last) : .unsatisfiable
+    }
+
+    /// A connection is answered only from a loopback host and port (the listener is bound to loopback too).
+    static func admits(_ peer: NWEndpoint) -> Bool {
+        if case .hostPort(let host, _) = peer { return isLoopback(host) }
+        return false
     }
 
     /// Only loopback peers are answered (the listener is bound to loopback too).
@@ -157,7 +162,7 @@ final class DiscRangeServer: @unchecked Sendable {
                       405: "Method Not Allowed", 416: "Range Not Satisfiable"][r.status] ?? "Error"
         var lines = ["HTTP/1.1 \(r.status) \(reason)"]
         lines += r.headers.map { "\($0.0): \($0.1)" }
-        if r.body == nil, !r.headers.contains(where: { $0.0 == "Content-Length" }) { lines.append("Content-Length: 0") }
+        if !r.headers.contains(where: { $0.0 == "Content-Length" }) { lines.append("Content-Length: 0") }
         lines.append("Connection: close")
         return lines.joined(separator: "\r\n") + "\r\n\r\n"
     }
@@ -192,7 +197,7 @@ final class DiscRangeServer: @unchecked Sendable {
     }
 
     private func accept(_ c: NWConnection) {
-        if case .hostPort(let host, _) = c.endpoint, !DiscHTTP.isLoopback(host) {
+        guard DiscHTTP.admits(c.endpoint) else {
             c.cancel()
             return
         }
