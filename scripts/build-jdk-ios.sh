@@ -14,7 +14,12 @@
 # second run with the same lock is a no-op (the stamp holds the lock's sha). OpenJDK is GPLv2 with
 # the Classpath Exception (HotSpot GPLv2): see ThirdPartyNotices/OpenJDK.txt.
 #
-# The app does not link or bundle any of this yet (part P4 adds both). Needs: Xcode, autoconf,
+# The app does not link or bundle any of this yet (part P4 adds both). It must link the archive
+# with -Wl,-force_load (plus -lc++ -lz and CoreFoundation, Foundation, Security): HotSpot finds
+# the JDK's natives (JIMAGE_*, JNI_OnLoad_*, Java_*) by dlsym, so a plain link that keeps only
+# referenced members leaves them out and JNI_CreateJavaVM jumps to a null JImageOpen. The
+# jdk-runtime folder goes into the bundle as <App>.app/lib: on iOS the VM's java.home is the
+# executable's folder plus /lib. Needs: Xcode, autoconf,
 # and a boot JDK the pinned source accepts (BOOT_JDK, default Homebrew openjdk@27). About 40 min
 # on an M-series Mac for both slices.
 #
@@ -30,7 +35,8 @@ IOS_MIN=$(lock ios_min) MODULES=$(lock modules)
 WORK="${JDK_IOS_WORK:-$PWD/jdk-ios}"
 OUT="$WORK/out"
 STAMP="$OUT/.stamp"
-LOCK_SHA=$(/usr/bin/shasum -a 256 jdk-ios.lock | cut -c1-64)
+# The stamp covers the lock and the source patches, so changing either rebuilds.
+LOCK_SHA=$(cat jdk-ios.lock scripts/jdk-ios-patches/*.patch | /usr/bin/shasum -a 256 | cut -c1-64)
 JOBS="${JOBS:-$(/usr/sbin/sysctl -n hw.ncpu)}"
 die() { echo "build-jdk-ios: $*" >&2; exit 1; }
 log() { echo "build-jdk-ios: $*"; }
@@ -48,6 +54,18 @@ unpack() {  # tarball dest-dir: extract once, into a fresh directory
   rm -rf "${2:?}" && mkdir -p "$2"
   /usr/bin/tar -xzf "$1" -C "$2" --strip-components 1
   touch "$2/.unpacked"
+}
+
+# Applies scripts/jdk-ios-patches/*.patch to the unpacked OpenJDK source, each once (a marker per
+# patch). They fix what the pinned iOS port gets wrong at run time; each patch says why.
+patch_jdk() {
+  local p name
+  for p in scripts/jdk-ios-patches/*.patch; do
+    name=$(basename "$p" .patch)
+    [ -f "$WORK/src/jdk/.patched-$name" ] && continue
+    /usr/bin/patch -p1 -N -s -d "$WORK/src/jdk" < "$p" || die "patch $name does not apply"
+    touch "$WORK/src/jdk/.patched-$name"
+  done
 }
 
 sdk_of() { case $1 in ios) echo iphoneos ;; ios-sim) echo iphonesimulator ;; esac; }
@@ -80,23 +98,26 @@ build_host() {
     || die "OpenJDK host failed: $WORK/logs/jdk-host.log"
 }
 
-# OpenJDK (Zero) for one slice: configure + static-libs-image in $WORK/build/<slice>. Only the
-# static image: the iOS port has no shared libjvm (its link uses ELF -soname flags).
+# OpenJDK (Zero) for one slice in $WORK/build/<slice>: configure once, then make (incremental, so a
+# new patch rebuilds only what it touches). Only the static image: the iOS port has no shared
+# libjvm (its link uses ELF -soname flags). static-libs-image builds no module data, so the
+# targets also ask for java.base-gendata (security/java.security, tzdb.dat, cacerts) and each
+# module's -copy (conf files such as logging.properties); package() reads them from support/.
 build_jdk() {
-  local slice=$1 dir="$WORK/build/$1" sdk min
-  [ -f "$dir/images/static-libs/lib/zero/libjvm.a" ] && return 0
+  local slice=$1 dir="$WORK/build/$1" sdk min m targets="static-libs-image java.base-gendata"
+  for m in ${MODULES//,/ }; do targets+=" $m-copy"; done
   sdk=$(xcrun --sdk "$(sdk_of "$slice")" --show-sdk-path)
   min=$(min_flag "$slice")
   mkdir -p "$dir"
-  ( cd "$dir" && bash "$WORK/src/jdk/configure" \
+  ( cd "$dir" && { [ -f spec.gmk ] || bash "$WORK/src/jdk/configure" \
       --openjdk-target=aarch64-macos-ios --with-sysroot="$sdk" \
       --with-jvm-variants=zero --with-debug-level=release --with-native-debug-symbols=none \
       --enable-headless-only --disable-warnings-as-errors \
       --with-libffi-include="$WORK/ffi/$slice/include" --with-libffi-lib="$WORK/ffi/$slice/lib" \
       --with-cups-include="$WORK/cups-include" \
       --with-boot-jdk="$BOOT_JDK" --with-build-jdk="$WORK/build/host/images/jdk" \
-      --with-extra-cflags="$min" --with-extra-cxxflags="$min" --with-extra-ldflags="$min" \
-    && make LOG=warn JOBS="$JOBS" static-libs-image ) > "$WORK/logs/jdk-$slice.log" 2>&1 \
+      --with-extra-cflags="$min" --with-extra-cxxflags="$min" --with-extra-ldflags="$min"; } \
+    && make LOG=warn JOBS="$JOBS" $targets ) > "$WORK/logs/jdk-$slice.log" 2>&1 \
     || die "OpenJDK $slice failed: $WORK/logs/jdk-$slice.log"
 }
 
@@ -121,6 +142,9 @@ merge_slice() {
   xcrun --sdk "$(sdk_of "$slice")" clang -arch arm64 $(min_flag "$slice") -c \
     "$WORK/merged/$slice/wx_shim.c" -o "$WORK/merged/$slice/wx_shim.o"
   libs+=("$WORK/merged/$slice/wx_shim.o")
+  # libffi too (Zero calls native methods through it), so the app links one archive. No symbol
+  # clash: nothing in the JDK archives defines ffi_*.
+  libs+=("$WORK/ffi/$slice/lib/libffi.a")
   xcrun libtool -static -no_warning_for_no_symbols -o "$WORK/merged/$slice/libzerojdk.a" "${libs[@]}"
 }
 
@@ -174,8 +198,14 @@ verify() {
     [ "$plats" = "$want " ] || die "$a has LC_BUILD_VERSION platforms '$plats', want $want"
     # grep -c, not -q: under pipefail an early grep exit kills nm with SIGPIPE and fails the check.
     [ "$(xcrun nm -gU "$a" 2>/dev/null | grep -c ' _JNI_CreateJavaVM$')" -ge 1 ] || die "$a does not define JNI_CreateJavaVM"
+    [ "$(xcrun nm -gU "$a" 2>/dev/null | grep -c ' _ffi_call$')" -ge 1 ] || die "$a lacks libffi (ffi_call)"
   done
   [ -f "$OUT/jdk-runtime/lib/modules" ] || die "no jlinked modules image"
+  # Module data the static build does not make by default (see build_jdk): without java.security
+  # the security classes fail to initialise, without tzdb.dat any TimeZone or Date.toString does.
+  for f in lib/tzdb.dat conf/security/java.security conf/logging.properties; do
+    [ -f "$OUT/jdk-runtime/$f" ] || die "jdk-runtime lacks $f"
+  done
   log "verified: $(du -sh "$d" | cut -f1) device, $(du -sh "$s" | cut -f1) simulator, modules $(du -sh "$OUT/jdk-runtime/lib/modules" | cut -f1)"
 }
 
@@ -191,6 +221,7 @@ fetch "$JDK_REPO/archive/$JDK_REV.tar.gz" "$JDK_SHA" "$WORK/dl/jdk-$JDK_REV.tar.
 fetch "$FFI_REPO/releases/download/$FFI_TAG/libffi-${FFI_TAG#v}.tar.gz" "$FFI_SHA" "$WORK/dl/libffi-${FFI_TAG#v}.tar.gz"
 unpack "$WORK/dl/jdk-$JDK_REV.tar.gz" "$WORK/src/jdk"
 unpack "$WORK/dl/libffi-${FFI_TAG#v}.tar.gz" "$WORK/src/libffi"
+patch_jdk
 
 # configure insists on CUPS headers even for a headless build; the iOS SDKs have none, so the
 # macOS SDK's are used (headers only: nothing headless compiles against them, nothing links).
