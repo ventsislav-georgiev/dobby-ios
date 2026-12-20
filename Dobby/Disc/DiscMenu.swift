@@ -263,17 +263,17 @@ enum DiscMenuRule {
         return Int(b[48]) << 8 | Int(b[49])
     }
 
-    /// The titles answer's flags on this build: hdmvMenu only where the engine is linked; bdj is never offered
-    /// on iOS (no Java), so it stays false and the chooser never shows a BD-J menu row.
-    static func answerFlags(_ info: Info?, engine: Bool) -> (hdmvMenu: Bool, bdj: Bool) {
-        (engine && (info?.hdmvMenu ?? false), false)
+    /// The titles answer's flags on this build: hdmvMenu only where the engine is linked; bdj only where the BD-J
+    /// host is in the app too (#984, `bdjHost`), so the chooser shows a BD-J disc's menu row only where it plays.
+    static func answerFlags(_ info: Info?, engine: Bool, bdjHost: Bool = false) -> (hdmvMenu: Bool, bdj: Bool) {
+        (engine && (info?.hdmvMenu ?? false), engine && bdjHost && (info?.bdj ?? false))
     }
 
     /// A payload plays the menu only when it asks for it, the engine is linked, libbluray opened the disc, and the
-    /// disc is HDMV with no BD-J; anything else plays the main film as #977 does.
-    static func playsMenu(isoMode: String?, engine: Bool, opened: Info?) -> Bool {
+    /// disc is HDMV with no BD-J, or BD-J with the BD-J host attached (#984); anything else plays the main film as #977 does.
+    static func playsMenu(isoMode: String?, engine: Bool, opened: Info?, bdjHost: Bool = false) -> Bool {
         guard isoMode == "menu", engine, let opened else { return false }
-        return opened.hdmvMenu && !opened.bdj
+        return opened.bdj ? bdjHost : opened.hdmvMenu
     }
 }
 
@@ -324,6 +324,13 @@ extension DiscMenuRule {
     static let engine = true
     #else
     static let engine = false
+    #endif
+
+    /// The BD-J host (JVM and layer) is in this build and bundle (#984).
+    #if canImport(Bluray) && DOBBY_BDJ
+    static var bdjHost: Bool { DiscBDJ.available }
+    #else
+    static let bdjHost = false
     #endif
 }
 

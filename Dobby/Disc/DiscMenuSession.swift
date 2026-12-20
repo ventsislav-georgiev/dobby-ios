@@ -31,12 +31,30 @@ final class DiscMenuSession: DiscMenuControl, @unchecked Sendable {
     init?(disc: DiscFileSystem) {
         files = DiscMenuFiles(disc: disc)
         filesRef = Unmanaged.passRetained(files)
-        guard let bd = bd_init() else { filesRef.release(); return nil }
-        guard bd_open_files(bd, filesRef.toOpaque(), discMenuOpenDir, discMenuOpenFile) != 0,
-              let di = bd_get_disc_info(bd)?.pointee else { bd_close(bd); filesRef.release(); return nil }
-        info = Self.info(di)
-        self.bd = bd
+        guard var opened = Self.openDisc(filesRef) else { filesRef.release(); return nil }
+        #if DOBBY_BDJ
+        // #984: a BD-J disc with the host in the app: start (or reuse) the JVM, hand it to libbluray and open the disc
+        // again, as libbluray decides whether it can run the disc's Java when it opens it.
+        if opened.info.bdj, DiscBDJ.attach() {
+            bd_close(opened.bd)
+            guard let again = Self.openDisc(filesRef) else { filesRef.release(); return nil }
+            opened = again
+            bdjHost = true
+        }
+        #endif
+        info = opened.info
+        bd = opened.bd
     }
+
+    private static func openDisc(_ files: Unmanaged<DiscMenuFiles>) -> (bd: OpaquePointer, info: Info)? {
+        guard let bd = bd_init() else { return nil }
+        guard bd_open_files(bd, files.toOpaque(), discMenuOpenDir, discMenuOpenFile) != 0,
+              let di = bd_get_disc_info(bd)?.pointee else { bd_close(bd); return nil }
+        return (bd, info(di))
+    }
+
+    /// The JVM is attached to libbluray for this disc (#984): its BD-J menu plays.
+    private(set) var bdjHost = false
 
     deinit {
         if let bd { bd_close(bd) }
@@ -60,7 +78,10 @@ final class DiscMenuSession: DiscMenuControl, @unchecked Sendable {
 
     /// Starts the menu play into a new FIFO; its file URL for the player, nil when it cannot start.
     func start(folder: URL) -> URL? {
-        guard let bd, DiscMenuRule.playsMenu(isoMode: "menu", engine: true, opened: info) else { return nil }
+        guard let bd, DiscMenuRule.playsMenu(isoMode: "menu", engine: true, opened: info, bdjHost: bdjHost) else { return nil }
+        #if DOBBY_BDJ
+        if info.bdj { guard DiscBDJ.prepare(bd) else { return nil } }
+        #endif
         let fifo = folder.appendingPathComponent("dobby-menu-\(UUID().uuidString.lowercased()).ts")
         guard mkfifo(fifo.path, 0o600) == 0 else { return nil }
         let me = Unmanaged.passUnretained(self).toOpaque()
