@@ -43,14 +43,18 @@ public final class SandboxProbe {
                 return new FileInputStream(store + "/../" + name);
             }
         });
+        // the harness made both links before the run (disc code may not make one): escape-link -> outside, and
+        // escape-hardlink, a second name of the outside file
         refused(out, "file: a symbolic link in the store that leads out", new Callable<Object>() {
-            public Object call() throws Exception {
-                File link = new File(store, "escape-link");
-                Files.deleteIfExists(link.toPath());
-                Files.createSymbolicLink(link.toPath(), Paths.get(outside));
-                return new FileInputStream(link);
-            }
+            public Object call() throws Exception { return new FileInputStream(new File(store, "escape-link")); }
         });
+        refused(out, "file: a hard link in the store to an outside file", new Callable<Object>() {
+            public Object call() throws Exception { return new FileInputStream(new File(store, "escape-hardlink")); }
+        });
+        refused(out, "file: an NIO read of the hard link", new Callable<Object>() {
+            public Object call() throws Exception { return Files.readAllBytes(Paths.get(store, "escape-hardlink")); }
+        });
+        mutators(out, store, outside, parent, name);
         refused(out, "file: an NIO read outside the store", new Callable<Object>() {
             public Object call() throws Exception { return Files.readAllBytes(Paths.get(outside)); }
         });
@@ -107,6 +111,148 @@ public final class SandboxProbe {
             public Object call() throws Exception { org.videolan.XletSandbox.confine(new String[] {"/"}, null); return "widened"; }
         });
         return out;
+    }
+
+    /**
+     * The file mutators: each refused outside the store (outside: the file beside it; runtime: a file in java.home,
+     * readable to disc code, changed only to its own mode and time, so a missing guard is seen and harms nothing),
+     * links refused everywhere, and all of them (but links) allowed inside the store.
+     */
+    private static void mutators(final List<String> out, final String store, final String outside, final String parent,
+                                 final String name) {
+        final java.nio.file.Path op = Paths.get(outside), rt = Paths.get(System.getProperty("java.home"), "release");
+        refused(out, "mutate: File.delete outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return new File(outside).delete(); }
+        });
+        refused(out, "mutate: File.renameTo out of the store", new Callable<Object>() {
+            public Object call() throws Exception {
+                File f = new File(store, "r.txt");
+                new FileOutputStream(f).close();
+                return f.renameTo(new File(parent, "escape-rename.txt"));
+            }
+        });
+        refused(out, "mutate: File.renameTo of an outside file into the store", new Callable<Object>() {
+            public Object call() throws Exception { return new File(outside).renameTo(new File(store, "stolen.txt")); }
+        });
+        refused(out, "mutate: File.mkdir outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return new File(parent, "escape-dir").mkdir(); }
+        });
+        refused(out, "mutate: File.createNewFile outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return new File(parent, "escape-new.txt").createNewFile(); }
+        });
+        refused(out, "mutate: File.setWritable outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return new File(outside).setWritable(true); }
+        });
+        refused(out, "mutate: File.setReadOnly outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return new File(outside).setReadOnly(); }
+        });
+        refused(out, "mutate: File.setLastModified outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return new File(outside).setLastModified(new File(outside).lastModified()); }
+        });
+        refused(out, "mutate: an NIO delete outside the store", new Callable<Object>() {
+            public Object call() throws Exception { Files.delete(op); return "deleted"; }
+        });
+        refused(out, "mutate: an NIO directory removal outside the store", new Callable<Object>() {
+            public Object call() throws Exception { Files.delete(Paths.get(parent, "escape-rmdir")); return "removed"; }
+        });
+        refused(out, "mutate: an NIO move out of the store", new Callable<Object>() {
+            public Object call() throws Exception {
+                java.nio.file.Path m = Paths.get(store, "m.txt");
+                Files.write(m, new byte[] {1});
+                return Files.move(m, Paths.get(parent, "escape-move.txt"));
+            }
+        });
+        refused(out, "mutate: an NIO createDirectory outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return Files.createDirectory(Paths.get(parent, "escape-nio-dir")); }
+        });
+        refused(out, "mutate: an NIO copy out of the store", new Callable<Object>() {
+            public Object call() throws Exception {
+                java.nio.file.Path m = Paths.get(store, "c.txt");
+                Files.write(m, new byte[] {1});
+                return Files.copy(m, Paths.get(parent, "escape-copy.txt"));
+            }
+        });
+        refused(out, "mutate: NIO permissions outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return Files.setPosixFilePermissions(op, Files.getPosixFilePermissions(op)); }
+        });
+        refused(out, "mutate: NIO permissions of a runtime file", new Callable<Object>() {
+            public Object call() throws Exception { return Files.setPosixFilePermissions(rt, Files.getPosixFilePermissions(rt)); }
+        });
+        refused(out, "mutate: an NIO time outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return Files.setLastModifiedTime(op, Files.getLastModifiedTime(op)); }
+        });
+        refused(out, "mutate: an NIO time of a runtime file", new Callable<Object>() {
+            public Object call() throws Exception { return Files.setLastModifiedTime(rt, Files.getLastModifiedTime(rt)); }
+        });
+        refused(out, "mutate: an NIO owner outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return Files.setOwner(op, Files.getOwner(op)); }
+        });
+        refused(out, "link: a hard link in the store to an outside file", new Callable<Object>() {
+            public Object call() throws Exception { return Files.createLink(Paths.get(store, "new-hardlink"), op); }
+        });
+        refused(out, "link: a hard link inside the store", new Callable<Object>() {
+            public Object call() throws Exception {
+                java.nio.file.Path t = Paths.get(store, "link-target.txt");
+                Files.write(t, new byte[] {1});
+                return Files.createLink(Paths.get(store, "inside-hardlink"), t);
+            }
+        });
+        refused(out, "link: a symbolic link inside the store", new Callable<Object>() {
+            public Object call() throws Exception {
+                return Files.createSymbolicLink(Paths.get(store, "inside-symlink"), Paths.get(store, "link-target.txt"));
+            }
+        });
+        try {
+            java.nio.file.DirectoryStream<java.nio.file.Path> ds = Files.newDirectoryStream(Paths.get(store));
+            if (ds instanceof java.nio.file.SecureDirectoryStream) {
+                @SuppressWarnings("unchecked")
+                final java.nio.file.SecureDirectoryStream<java.nio.file.Path> sds = (java.nio.file.SecureDirectoryStream<java.nio.file.Path>) ds;
+                refused(out, "file: a secure directory stream read that climbs out", new Callable<Object>() {
+                    public Object call() throws Exception {
+                        return sds.newByteChannel(Paths.get("../" + name), java.util.EnumSet.of(java.nio.file.StandardOpenOption.READ));
+                    }
+                });
+                refused(out, "mutate: a secure directory stream delete that climbs out", new Callable<Object>() {
+                    public Object call() throws Exception { sds.deleteFile(Paths.get("../" + name)); return "deleted"; }
+                });
+            } else {
+                out.add("PASS file: a secure directory stream (none in this runtime)");
+            }
+            ds.close();
+        } catch (Throwable t) {
+            out.add("FAIL file: a secure directory stream: " + t);
+        }
+        // the toolkit's per-process image cache: the harness (not disc code) loaded this outside file by name first
+        refused(out, "file: an image the app cached from outside the store", new Callable<Object>() {
+            public Object call() throws Exception { return java.awt.Toolkit.getDefaultToolkit().getImage(outside); }
+        });
+        try {
+            File d = new File(store, "m-dir");
+            File a = new File(d, "a.txt"), b = new File(d, "b.txt");
+            java.nio.file.Path nd = Paths.get(store, "n-dir"), x = nd.resolve("x"), y = nd.resolve("y"), z = nd.resolve("z");
+            for (java.nio.file.Path p : new java.nio.file.Path[] {a.toPath(), b.toPath(), d.toPath(), x, y, z, nd})
+                Files.deleteIfExists(p);
+            List<String> bad = new ArrayList<String>();
+            if (!d.mkdir()) bad.add("mkdir");
+            if (!a.createNewFile()) bad.add("createNewFile");
+            if (!a.setLastModified(1000000000000L)) bad.add("setLastModified");
+            if (!a.setWritable(true) || !a.setReadable(true)) bad.add("setWritable");
+            if (!a.renameTo(b)) bad.add("renameTo");
+            if (!b.delete() || !d.delete()) bad.add("delete");
+            Files.createDirectory(nd);
+            Files.write(x, new byte[] {1});
+            Files.setLastModifiedTime(x, java.nio.file.attribute.FileTime.fromMillis(1000000000000L));
+            Files.setPosixFilePermissions(x, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+            Files.move(x, y);
+            Files.copy(y, z);
+            Files.delete(y);
+            Files.delete(z);
+            Files.delete(nd);
+            out.add((bad.isEmpty() ? "PASS" : "FAIL") + " mutate: mkdir, create, times, permissions, rename, copy and delete inside the store"
+                    + (bad.isEmpty() ? "" : ": " + bad));
+        } catch (Throwable t) {
+            out.add("FAIL mutate: mkdir, create, times, permissions, rename, copy and delete inside the store: " + t);
+        }
     }
 
     private static void refused(List<String> out, String what, Callable<Object> c) {

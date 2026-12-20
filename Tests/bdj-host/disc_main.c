@@ -73,6 +73,14 @@ int main(int argc, char **argv) {
     snprintf(outside, sizeof outside, "%s/outside.txt", dirname(sdir));
     FILE *of = fopen(outside, "w");
     if (!of || fputs("outside\n", of) < 0 || fclose(of)) { printf("FAIL outside file\n"); return 1; }
+    /* links made before the run, as disc code may not make one: a symbolic link and a hard link to the outside file */
+    char lk[1100];
+    snprintf(lk, sizeof lk, "%s/escape-link", argv[3]);
+    unlink(lk);
+    if (symlink(outside, lk)) { printf("FAIL symbolic link setup\n"); return 1; }
+    snprintf(lk, sizeof lk, "%s/escape-hardlink", argv[3]);
+    unlink(lk);
+    if (link(outside, lk)) { printf("FAIL hard link setup\n"); return 1; }
     snprintf(port, sizeof port, "%d", listen_loopback());
     if (dobby_bdj_confine(argv[3], argv[2]) != JNI_OK || dobby_bdj_set_property("dobby.test.store", argv[3]) != JNI_OK ||
         dobby_bdj_set_property("dobby.test.outside", outside) != JNI_OK || dobby_bdj_set_property("dobby.test.port", port) != JNI_OK) {

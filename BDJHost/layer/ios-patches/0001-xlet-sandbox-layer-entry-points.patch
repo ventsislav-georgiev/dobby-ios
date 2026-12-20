@@ -1,6 +1,24 @@
 --- a/java/java/awt/BDToolkitBase.java
 +++ b/java/java/awt/BDToolkitBase.java
-@@ -169,6 +169,8 @@
+@@ -128,6 +128,8 @@
+             logger.error("getImage(): no context " + Logger.dumpStack());
+         }
+ 
++        if (org.videolan.XletSandbox.discCode()) // Dobby #985: no per-process cache for disc code
++            return createImage(filename);
+         if (cachedImages.containsKey(filename))
+             return (Image)cachedImages.get(filename);
+         Image newImage = createImage(filename);
+@@ -141,6 +143,8 @@
+             logger.error("getImage(): no context " + Logger.dumpStack());
+         }
+ 
++        if (org.videolan.XletSandbox.discCode()) // Dobby #985: no per-process cache for disc code
++            return createImage(url);
+         if (cachedImages.containsKey(url))
+             return (Image)cachedImages.get(url);
+         Image newImage = createImage(url);
+@@ -169,6 +173,8 @@
          }
  
          org.videolan.LazyDiscCopy.demandPath(filename); // Dobby #917
@@ -9,7 +27,7 @@
          ImageProducer ip = new FileImageSource(filename);
          Image newImage = createImage(ip);
          return newImage;
-@@ -179,6 +181,8 @@
+@@ -179,6 +185,8 @@
              logger.error("createImage(): no context " + Logger.dumpStack());
          }
          org.videolan.LazyDiscCopy.demandUrl(url); // Dobby #917
