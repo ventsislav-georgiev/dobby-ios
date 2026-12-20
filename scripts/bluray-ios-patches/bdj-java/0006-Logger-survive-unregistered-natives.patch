@@ -1,0 +1,45 @@
+--- a/java/org/videolan/Logger.java
++++ b/java/org/videolan/Logger.java
+@@ -31,6 +31,8 @@
+         prop = System.getProperty("debug.trace");
+         use_trace = (prop == null || !prop.equalsIgnoreCase("NO"));
+ 
++        hostErr = System.err;
++
+         // capture stdout and stderr from on-disc applets
+         // (those produce useful debug information sometimes)
+         try {
+@@ -95,13 +97,31 @@
+ 
+     private static native void logN(boolean error, String file, int line, String msg);
+ 
++    /* the stderr in place before the capture below (the host's own) */
++    private static PrintStream hostErr;
++
++    /* Dobby #823: bd_close unregisters the natives (bdj.c bdj_unregister_native_methods) while an Xlet thread may
++     * still log (BDJAppProxy after an InterruptedException). The UnsatisfiedLinkError would end that thread with an
++     * uncaught error, which kills an Android app: write to the host stderr instead (never the capture, which logs
++     * back through here). */
++    private static void logSafe(boolean error, String file, int line, String msg) {
++        try {
++            logN(error, file, line, msg);
++        } catch (UnsatisfiedLinkError e) {
++            PrintStream err = hostErr;
++            if (err != null) {
++                err.println("[bdj after close] " + file + ":" + line + " " + msg);
++            }
++        }
++    }
++
+     private static void log(boolean error, String cls, String msg) {
+-        logN(error, cls, 0, msg);
++        logSafe(error, cls, 0, msg);
+     }
+ 
+     private static void log(boolean error, String msg) {
+         Location l = getLocation(3);
+-        logN(error, l.file + ":" + l.cls + "." + l.func, l.line, msg);
++        logSafe(error, l.file + ":" + l.cls + "." + l.func, l.line, msg);
+     }
+ 
+     public void trace(String msg) {

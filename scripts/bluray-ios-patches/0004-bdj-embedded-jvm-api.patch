@@ -1,0 +1,176 @@
+From: Dobby
+Subject: [PATCH] bdj: take JNI_CreateJavaVM/JNI_GetCreatedJavaVMs from a JVM linked into the app
+
+iOS has no libjvm to dlopen: the JVM (OpenJDK Zero) is linked statically into the app.
+bd_set_bdj_jvm_api() takes the two JNI invocation functions from the app; the JVM loader then
+returns a marker handle and symbol lookups on it answer from those pointers, so the rest of
+bdj.c (find or create the VM, java 9 module options, close) runs unchanged. The library keeps
+no link-time reference to a JVM symbol: no -undefined dynamic_lookup, no weak imports.
+Unset (the default) is upstream behaviour. Applies after 0001-0003 with `patch -p1`.
+
+--- a/src/libbluray/bdj/bdj.c
++++ b/src/libbluray/bdj/bdj.c
+@@ -69,7 +69,55 @@
+ typedef jint (JNICALL * fptr_JNI_CreateJavaVM) (JavaVM **pvm, void **penv,void *args);
+ typedef jint (JNICALL * fptr_JNI_GetCreatedJavaVMs) (JavaVM **vmBuf, jsize bufLen, jsize *nVMs);
+ 
++/*
++ * Dobby (patch 0004): a JVM linked into the application (iOS: no dlopen of a libjvm).
++ * The application passes the VM's JNI_CreateJavaVM and JNI_GetCreatedJavaVMs with
++ * bd_set_bdj_jvm_api(); the loader then returns a marker handle instead of a dlopen handle,
++ * and symbol lookups on that handle answer from the two pointers. libbluray keeps no link-time
++ * reference to any JVM symbol.
++ */
+ 
++static void *embedded_create_vm;       /* JNI_CreateJavaVM of the linked VM, or NULL */
++static void *embedded_get_created_vms; /* JNI_GetCreatedJavaVMs of the linked VM */
++static char  embedded_jvm_marker;
++#define EMBEDDED_JVM ((void *)&embedded_jvm_marker)
++
++BD_PUBLIC void bd_set_bdj_jvm_api(void *create_java_vm, void *get_created_java_vms)
++{
++    if (create_java_vm && get_created_java_vms) {
++        embedded_create_vm = create_java_vm;
++        embedded_get_created_vms = get_created_java_vms;
++    } else {
++        embedded_create_vm = NULL;
++        embedded_get_created_vms = NULL;
++    }
++}
++
++static void *_jvm_dlsym(void *jvm_lib, const char *symbol)
++{
++    if (jvm_lib != EMBEDDED_JVM) {
++        return dl_dlsym(jvm_lib, symbol);
++    }
++    if (!strcmp(symbol, "JNI_CreateJavaVM")) {
++        return embedded_create_vm;
++    }
++    if (!strcmp(symbol, "JNI_GetCreatedJavaVMs")) {
++        return embedded_get_created_vms;
++    }
++    if (!strcmp(symbol, "JVM_DefineModule")) {
++        return EMBEDDED_JVM; /* only its presence is tested: the linked VM is Java 9 or later */
++    }
++    return NULL;
++}
++
++static void _jvm_dlclose(void *jvm_lib)
++{
++    if (jvm_lib && jvm_lib != EMBEDDED_JVM) {
++        dl_dlclose(jvm_lib);
++    }
++}
++
++
+ #if defined(_WIN32) && !defined(HAVE_BDJ_J2ME)
+ static void *_load_dll(const wchar_t *lib_path, const wchar_t *dll_search_path)
+ {
+@@ -445,6 +493,13 @@
+     unsigned    path_ind;
+     void       *handle = NULL;
+ 
++    /* Dobby (patch 0004): a VM linked into the application overrides everything else */
++    if (embedded_create_vm) {
++        BD_DEBUG(DBG_BDJ, "Using the JVM linked into the application\n");
++        *p_java_home = app_java_home;
++        return EMBEDDED_JVM;
++    }
++
+     /* Application provided JAVA_HOME overrides everything else */
+     if (app_java_home) {
+         BD_DEBUG(DBG_BDJ, "Using application-provided JAVA_HOME '%s'\n", app_java_home);
+@@ -801,7 +856,7 @@
+         BD_DEBUG(DBG_BDJ | DBG_CRIT, "BD-J check: Failed to load JVM library\n");
+         return BDJ_CHECK_NO_JVM;
+     }
+-    dl_dlclose(jvm_lib);
++    _jvm_dlclose(jvm_lib);
+ 
+     if (!_find_libbluray_jar(storage)) {
+         BD_DEBUG(DBG_BDJ | DBG_CRIT, "BD-J check: Failed to load libbluray.jar\n");
+@@ -817,7 +872,7 @@
+ {
+     fptr_JNI_GetCreatedJavaVMs JNI_GetCreatedJavaVMs_fp;
+ 
+-    *(void **)(&JNI_GetCreatedJavaVMs_fp) = dl_dlsym(jvm_lib, "JNI_GetCreatedJavaVMs");
++    *(void **)(&JNI_GetCreatedJavaVMs_fp) = _jvm_dlsym(jvm_lib, "JNI_GetCreatedJavaVMs");
+     if (JNI_GetCreatedJavaVMs_fp == NULL) {
+         BD_DEBUG(DBG_BDJ | DBG_CRIT, "Couldn't find symbol JNI_GetCreatedJavaVMs.\n");
+         return 0;
+@@ -903,7 +958,7 @@
+     int n = 0, result, java_9;
+     JavaVMInitArgs args;
+ 
+-    *(void **)(&JNI_CreateJavaVM_fp) = dl_dlsym(jvm_lib, "JNI_CreateJavaVM");
++    *(void **)(&JNI_CreateJavaVM_fp) = _jvm_dlsym(jvm_lib, "JNI_CreateJavaVM");
+     if (JNI_CreateJavaVM_fp == NULL) {
+         BD_DEBUG(DBG_BDJ | DBG_CRIT, "Couldn't find symbol JNI_CreateJavaVM.\n");
+         return 0;
+@@ -912,7 +967,7 @@
+ #ifdef HAVE_BDJ_J2ME
+     java_9 = 0;
+ #else
+-    java_9 = !!dl_dlsym(jvm_lib, "JVM_DefineModule");
++    java_9 = !!_jvm_dlsym(jvm_lib, "JVM_DefineModule");
+     if (java_9) {
+         BD_DEBUG(DBG_BDJ, "Detected Java 9 or later JVM\n");
+     }
+@@ -1067,7 +1122,7 @@
+     /* On macOS we need to load libjli to workaround a bug where the wrong
+      * version would be used: https://bugs.openjdk.java.net/browse/JDK-7131356
+      */
+-    void* jli_lib = _load_jli_macos();
++    void* jli_lib = embedded_create_vm ? NULL : _load_jli_macos(); /* Dobby (patch 0004) */
+     if (!jli_lib) {
+         BD_DEBUG(DBG_BDJ, "Wasn't able to load JLI\n");
+     }
+@@ -1084,7 +1139,7 @@
+ 
+     BDJAVA* bdjava = calloc(1, sizeof(BDJAVA));
+     if (!bdjava) {
+-        dl_dlclose(jvm_lib);
++        _jvm_dlclose(jvm_lib);
+         return NULL;
+     }
+ 
+@@ -1094,7 +1149,7 @@
+         !_create_jvm(jvm_lib, java_home, cfg, &env, &jvm)) {
+ 
+         X_FREE(bdjava);
+-        dl_dlclose(jvm_lib);
++        _jvm_dlclose(jvm_lib);
+         return NULL;
+     }
+ 
+@@ -1160,7 +1215,7 @@
+     }
+ 
+     if (bdjava->h_libjvm) {
+-        dl_dlclose(bdjava->h_libjvm);
++        _jvm_dlclose(bdjava->h_libjvm);
+     }
+ 
+ #if defined(__APPLE__) && !defined(HAVE_BDJ_J2ME)
+--- a/src/libbluray/bluray.h
++++ b/src/libbluray/bluray.h
+@@ -1300,6 +1300,19 @@
+  */
+ BD_PUBLIC void bd_set_bdj_host_vm(void *vm, void *loader);
+ 
++/**
++ * Dobby (patch 0004): BD-J on a Java VM linked into the application (iOS has no libjvm to dlopen).
++ * Pass the VM's JNI_CreateJavaVM and JNI_GetCreatedJavaVMs; BD-J then finds or creates its VM through them
++ * instead of searching for and loading a libjvm, and libbluray needs no JVM symbol at link time.
++ * The libbluray jar is still searched as usual (LIBBLURAY_CP or the libbluray.jar search paths).
++ * Process-wide; call before bd_open*() (disc info reports bdj_handled from it). NULL for either restores the
++ * upstream behaviour.
++ *
++ * @param create_java_vm        JNI_CreateJavaVM of the linked VM
++ * @param get_created_java_vms  JNI_GetCreatedJavaVMs of the linked VM
++ */
++BD_PUBLIC void bd_set_bdj_jvm_api(void *create_java_vm, void *get_created_java_vms);
++
+ #ifdef __cplusplus
+ }
+ #endif
