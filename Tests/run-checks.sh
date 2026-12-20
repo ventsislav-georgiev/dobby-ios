@@ -321,6 +321,11 @@ xcrun swiftc -o "$OUTDSRV" \
   Dobby/Disc/DiscPlay.swift Dobby/Disc/DiscMenu.swift Tests/DiscServerCheck.swift
 "$OUTDSRV"
 
+# #984: the per-disc BD-J store (Caches/bdj/<disc id>: ids, folders, the LRU prune to the cap, host presence).
+OUTBDJS="$(mktemp -d)/disc-bdj-store-check"
+xcrun swiftc -o "$OUTBDJS" Dobby/Disc/DiscBDJStore.swift Tests/DiscBDJStoreCheck.swift
+"$OUTBDJS"
+
 # #978: the HDMV disc menu's pure parts (the hdmvMenu/bdj rule over index and movie object bytes, the titles answer's
 # flags, the menu-or-main-film fallback, the overlay canvas, key/pad/Back/tap mapping). libbluray itself is iOS only
 # (Vendor/Bluray.xcframework), so its open and play over a disc are not run here.
