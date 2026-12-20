@@ -1,0 +1,25 @@
+--- a/java/org/videolan/BDJClassLoader.java
++++ b/java/org/videolan/BDJClassLoader.java
+@@ -117,7 +117,7 @@
+     }
+ 
+     private BDJClassLoader(URL[] urls, String xletClass, BDJClassFilePatcher patcher) {
+-        super(urls);
++        super(urls, ArtXletHook.parent());
+         this.xletClass = xletClass;
+ 
+         BDJClassLoaderAdapter a = Libbluray.getClassLoaderAdapter();
+@@ -252,6 +252,13 @@
+     }
+ 
+     protected Class findClass(String name) throws ClassNotFoundException {
++        /* ART: URLClassLoader.defineClass is unsupported; the host dexes the Xlet jars and defines from dex */
++        if (ArtXletHook.definer != null) {
++            Class c = (Class)ArtXletHook.definer.apply(this, name);
++            if (c == null)
++                throw new ClassNotFoundException(name);
++            return c;
++        }
+ 
+         if (patcher != null) {
+             try {

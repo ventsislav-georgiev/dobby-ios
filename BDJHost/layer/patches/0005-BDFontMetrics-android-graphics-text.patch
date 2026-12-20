@@ -1,0 +1,174 @@
+--- a/java/java/awt/BDFontMetrics.java
++++ b/java/java/awt/BDFontMetrics.java
+@@ -28,6 +28,7 @@
+ import java.util.Iterator;
+ import java.util.Map;
+ 
++import org.videolan.ArtFonts;
+ import org.videolan.Logger;
+ 
+ public class BDFontMetrics extends sun.font.FontDesignMetrics {
+@@ -44,6 +45,8 @@
+     private static native String[] getFontFamilyAndStyleN(long ftLib, String fontName);
+ 
+     protected synchronized static String[] getFontFamilyAndStyle(String fontFile) {
++        if (ArtFonts.active())
++            return ArtFonts.familyAndStyle(fontFile);
+         return getFontFamilyAndStyleN(ftLib, fontFile);
+     }
+ 
+@@ -54,8 +57,8 @@
+ 
+         alias = alias + "." + style;
+ 
+-        /* default to jre fonts, if available */
+-        if (new File(defaultPath).exists()) {
++        /* default to jre fonts, if available (ART: the Lucida name alone picks an Android typeface) */
++        if (ArtFonts.active() || new File(defaultPath).exists()) {
+             logger.info("mapping " + alias + " (" + family + ") to " + defaultPath);
+             systemFontNameMap.put(alias, defaultPath);
+             return;
+@@ -102,13 +105,14 @@
+             }
+         }
+ 
+-        unloadFontConfigN();
++        if (!ArtFonts.active())
++            unloadFontConfigN();
+     }
+ 
+     public synchronized static void init() {
+ 
+         if (ftLib == 0) {
+-            ftLib = initN();
++            ftLib = ArtFonts.active() ? 1 : initN();
+         }
+         if (ftLib == 0) {
+             logger.error("freetype library not loaded");
+@@ -134,7 +138,8 @@
+                 logger.error("shutdown() failed: " + e);
+             }
+         }
+-        destroyN(BDFontMetrics.ftLib);
++        if (!ArtFonts.active())
++            destroyN(BDFontMetrics.ftLib);
+         ftLib = 0;
+     }
+ 
+@@ -214,6 +219,8 @@
+     }
+ 
+     private long ftFace = 0;
++    /* ART (ArtFonts): the android.graphics face; ftFace is then only a non-zero marker */
++    private Object artFace = null;
+     private int ascent = 0;
+     private int descent = 0;
+     private int leading = 0;
+@@ -232,7 +239,19 @@
+     private BDFontMetrics(Font font, String nativeName) {
+         super(font);
+ 
+-        ftFace = loadFontN(ftLib, nativeName, font.getSize());
++        if (ArtFonts.active()) {
++            artFace = ArtFonts.load(nativeName, font.getStyle(), font.getSize());
++            if (artFace != null) {
++                int[] m = ArtFonts.metrics(artFace);
++                ascent = m[0];
++                descent = m[1];
++                leading = m[2];
++                maxAdvance = m[3];
++                ftFace = 1;
++            }
++        } else {
++            ftFace = loadFontN(ftLib, nativeName, font.getSize());
++        }
+         if (ftFace == 0) {
+             logger.error("Error loading font");
+             throw new AWTError("font face:" + nativeName + " not loaded");
+@@ -253,7 +272,7 @@
+             int[] widths = new int[256];
+             synchronized (faceLock) {
+                 for (int i = 0; i < 256; i++) {
+-                    widths[i] = charWidthN(ftFace, (char)i);
++                    widths[i] = artFace != null ? ArtFonts.width(artFace, String.valueOf((char)i)) : charWidthN(ftFace, (char)i);
+                 }
+             }
+             this.widths = widths;
+@@ -262,7 +281,10 @@
+ 
+     protected void drawString(BDGraphics g, String string, int x, int y, int rgb) {
+         synchronized (faceLock) {
+-            g.drawStringN(ftFace, string, x, y, rgb);
++            if (artFace != null)
++                g.drawStringArt(artFace, string, x, y, rgb);
++            else
++                g.drawStringN(ftFace, string, x, y, rgb);
+         }
+     }
+ 
+@@ -291,6 +313,8 @@
+             return widths[c];
+         }
+         synchronized (faceLock) {
++            if (artFace != null)
++                return ArtFonts.width(artFace, String.valueOf(c));
+             return charWidthN(ftFace, c);
+         }
+     }
+@@ -304,6 +328,8 @@
+          */
+         synchronized (BDFontMetrics.class) {
+             synchronized (faceLock) {
++                if (artFace != null)
++                    return ArtFonts.width(artFace, string);
+                 return stringWidthN(ftFace, string);
+             }
+         }
+@@ -314,6 +340,8 @@
+      */
+     public int charsWidth(char chars[], int offset, int length) {
+         synchronized (faceLock) {
++            if (artFace != null)
++                return ArtFonts.width(artFace, new String(chars, offset, length));
+             return charsWidthN(ftFace, chars, offset, length);
+         }
+     }
+@@ -329,7 +357,10 @@
+     }
+ 
+     private void destroy() {
+-        if (ftFace != 0) {
++        if (artFace != null) {
++            artFace = null;
++            ftFace = 0;
++        } else if (ftFace != 0) {
+             destroyFontN(ftFace);
+             ftFace = 0;
+         }
+--- a/java/java/awt/BDGraphicsBase.java
++++ b/java/java/awt/BDGraphicsBase.java
+@@ -1177,6 +1177,24 @@
+     }
+ 
+     protected native void drawStringN(long ftFace, String string, int x, int y, int rgb);
++
++    /* ART: the text as an alpha mask from org.videolan.ArtFonts (android.graphics), drawn like drawStringN draws
++       freetype glyphs: the colour at the mask alpha, through drawPoint (clip, origin, composite) */
++    void drawStringArt(Object face, String string, int x, int y, int rgb) {
++        int[] m = org.videolan.ArtFonts.render(face, string);
++        if (m == null)
++            return;
++        int w = m[0], h = m[1], ox = m[2], oy = m[3];
++        int a = (rgb >>> 24) & 0xff;
++        int c = rgb & 0xffffff;
++        for (int j = 0; j < h; j++) {
++            for (int k = 0; k < w; k++) {
++                int p = m[4 + j * w + k];
++                if (p != 0)
++                    drawPoint(x - ox + k, y - oy + j, ((a * p / 255) << 24) | c);
++            }
++        }
++    }
+ 
+     /** Draws the given string. */
+     public void drawString(String string, int x, int y) {

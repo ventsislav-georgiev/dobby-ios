@@ -1,0 +1,11 @@
+--- a/java/java/awt/BDOffScreenImageSource.java
++++ b/java/java/awt/BDOffScreenImageSource.java
+@@ -80,7 +80,7 @@
+         }
+         sendPixels();
+         if (consumer != null) {
+-            consumer.imageComplete(ImageConsumer.SINGLEFRAMEDONE);
++            consumer.imageComplete(ImageConsumer.STATICIMAGEDONE); /* a filtered copy is complete (ALLBITS): drawImage draws it */
+         }
+     }
+ 

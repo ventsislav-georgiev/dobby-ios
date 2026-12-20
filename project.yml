@@ -120,6 +120,9 @@ targets:
       # the Python tree from the private sibling checkout, and degrades to no Python without one.
       - path: scripts/copy-python.sh
         name: Embed Python and the Python tree
+      # #983: the BD-J layer jar and its JVM options as resources (iOS only; the JVM is linked in P5)
+      - path: scripts/copy-bdj-layer.sh
+        name: Copy the BD-J layer
 
   # Now Playing Live Activity. Exists for the CarPlay Dashboard, which renders Live
   # Activities without any CarPlay entitlement. iOS 26 floor: that is when

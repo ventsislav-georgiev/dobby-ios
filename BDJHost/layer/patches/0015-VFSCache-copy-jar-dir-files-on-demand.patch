@@ -1,0 +1,146 @@
+--- a/java/org/videolan/VFSCache.java
++++ b/java/org/videolan/VFSCache.java
+@@ -437,18 +437,70 @@
+     private void cacheJarDirsEagerly() {
+         if (!cacheAll || !"true".equals(System.getProperty("org.videolan.bdj.nosecuritymanager")))
+             return;
++        if (lazy != null)
++            return; // Dobby #917: the copy behind an earlier title start goes on; an Xlet's read takes its file first
+         eagerFiles = 0;
+         eagerBytes = 0;
+         eagerCopied = 0;
+         eagerStartMs = System.currentTimeMillis();
+         publish("sync");
++        java.util.List files = "false".equals(System.getProperty(LAZY_PROPERTY)) ? null : new java.util.ArrayList();
++        lazyFiles = files;
+         try {
+             cacheJarDirsInOrder();
+         } finally {
+-            publish("done");
++            lazyFiles = null;
++            if (files != null)
++                startOnDemand(files);
++            else
++                publish("done");
+         }
+     }
++
++
++    /*
++     * Dobby #917: the files above are copied on demand (LazyDiscCopy), not before the title start: a disc kept 68 MB
++     * of other languages' and 3D menu images there, and on a disc held as separate files each file costs a round trip
++     * (115 files, 36 s on a Shield). The title start waits for its jars only (its app cache entries, as upstream); a
++     * file an Xlet reads by path is copied first, on its thread (the read hooks: XletFile and its siblings, which the
++     * app puts in the disc classes, and patch 0014). Directories are made at once, so a listing shows them.
++     * LAZY_PROPERTY "false" restores the copy before the start.
++     */
++    static final String LAZY_PROPERTY = "dobby.bdj.copy.lazy";
++    private java.util.List lazyFiles = null;
++    private volatile LazyDiscCopy lazy = null;
+ 
++    private void startOnDemand(java.util.List files) {
++        logger.info("copying " + files.size() + " files under " + jarDir + " on demand (" + (eagerFiles - files.size())
++                    + " kept, " + eagerBytes + " bytes in all)");
++        publish("done");
++        if (files.isEmpty())
++            return;
++        final LazyDiscCopy c = new LazyDiscCopy(cacheRoot, files, new LazyDiscCopy.Copier() {
++            public boolean copy(String relPath) {
++                long t0 = System.currentTimeMillis();
++                boolean ok = cacheFile(relPath, cacheRoot + relPath);
++                if (ok)
++                    logger.info("copied " + relPath + " on demand in " + (System.currentTimeMillis() - t0) + " ms");
++                else
++                    logger.error("error caching " + relPath);
++                return ok;
++            }
++        });
++        lazy = c;
++        LazyDiscCopy.activate(c);
++    }
++
++    /* the session ends: no copy after this, and one in flight ends before the disc closes under it */
++    void stopCopy() {
++        LazyDiscCopy c = lazy;
++        if (c == null)
++            return;
++        LazyDiscCopy.deactivate(c);
++        c.stop();
++        logger.info("disc files under " + jarDir + ": " + c.summary());
++    }
++
+     private void cacheJarDirsInOrder() {
+         String root = "BDMV" + File.separator + "JAR";
+         String[] names = Libbluray.listBdFiles(root, true);
+@@ -492,6 +544,13 @@
+                 return false;
+             }
+             String dstPath = cacheRoot + relPath;
++            if (lazyFiles != null && !BDFileSystem.nativeFileExists(dstPath)) {
++                new File(dstPath).getParentFile().mkdirs(); // a listing shows the directory before its files come
++                lazyFiles.add(relPath);
++                eagerFiles++;
++                eagerBytes += Math.max(0, Libbluray.bdRomFileSize(relPath));
++                continue;
++            }
+             if (!BDFileSystem.nativeFileExists(dstPath)) {
+                 if (!cacheFile(relPath, dstPath)) {
+                     logger.error("error caching " + relPath);
+--- a/java/org/videolan/BDJLoader.java
++++ b/java/org/videolan/BDJLoader.java
+@@ -156,6 +156,9 @@
+     }
+ 
+     protected static void shutdown() {
++        VFSCache cache = vfsCache;
++        if (cache != null)
++            cache.stopCopy(); // Dobby #917: the copy behind the title start ends before the disc closes
+         try {
+             if (queue != null) {
+                 queue.shutdown();
+--- a/java/java/awt/BDToolkitBase.java
++++ b/java/java/awt/BDToolkitBase.java
+@@ -158,6 +158,7 @@
+             String home = BDJXletContext.getCurrentXletHome();
+             if (home != null) {
+                 String homeFile = home + filename;
++                org.videolan.LazyDiscCopy.demandPath(homeFile); // Dobby #917: a file still being copied comes first
+                 if (new File(homeFile).exists()) {
+                     logger.warning("resource translated to " + homeFile);
+                     filename = homeFile;
+@@ -167,6 +168,7 @@
+             }
+         }
+ 
++        org.videolan.LazyDiscCopy.demandPath(filename); // Dobby #917
+         ImageProducer ip = new FileImageSource(filename);
+         Image newImage = createImage(ip);
+         return newImage;
+@@ -176,6 +178,7 @@
+         if (BDJXletContext.getCurrentContext() == null) {
+             logger.error("createImage(): no context " + Logger.dumpStack());
+         }
++        org.videolan.LazyDiscCopy.demandUrl(url); // Dobby #917
+         ImageProducer ip = new URLImageSource(url);
+         Image newImage = createImage(ip);
+         return newImage;
+--- a/java/org/havi/ui/HSound.java
++++ b/java/org/havi/ui/HSound.java
+@@ -47,6 +47,7 @@
+     }
+ 
+     public void load(URL contents) throws IOException, SecurityException {
++        org.videolan.LazyDiscCopy.demandUrl(contents); // Dobby #917: a file still being copied comes first
+         dispose();
+         try {
+             player = Manager.createPlayer(contents);
+--- a/java/org/dvb/ui/FontFactory.java
++++ b/java/org/dvb/ui/FontFactory.java
+@@ -102,6 +102,7 @@
+         InputStream inStream = null;
+ 
+         try {
++            org.videolan.LazyDiscCopy.demandUrl(u); // Dobby #917: a file still being copied comes first
+             inStream = u.openStream();
+ 
+             File fontFile = org.videolan.BDJLoader.addFont(inStream);

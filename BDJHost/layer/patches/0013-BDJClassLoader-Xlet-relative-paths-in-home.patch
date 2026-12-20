@@ -1,0 +1,22 @@
+--- a/java/org/videolan/BDJClassLoader.java
++++ b/java/org/videolan/BDJClassLoader.java
+@@ -259,6 +259,19 @@
+             return c;
+         }
+
++        /* #922: the host's rewrite (ArtClassRewrite: relative java.io paths of the Xlet resolve in its home); on
++         * ART the definer's jar goes through the same rewrite before it is dexed */
++        java.util.function.UnaryOperator<byte[]> rewrite = ArtClassRewrite.rewrite;
++        if (patcher == null && rewrite != null) {
++            byte[] b = null;
++            try {
++                b = loadClassCode(name);
++            } catch (ClassNotFoundException e) {
++            }
++            byte[] r = b != null ? rewrite.apply(b) : null;
++            if (r != null && r != b)
++                return defineClass(name, r, 0, r.length);
++        }
+         if (patcher != null) {
+             try {
+                 byte[] b = loadClassCode(name);

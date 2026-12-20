@@ -1,0 +1,122 @@
+--- a/java/org/videolan/BDJAppProxy.java
++++ b/java/org/videolan/BDJAppProxy.java
+@@ -59,10 +59,41 @@
+         state = NOT_LOADED;
+     }
+ 
++    /*
++     * #823 (ART): libbluray's loader initialises a PRESENT Xlet (BDJLoader.loadN), so it sat PAUSED, where a real
++     * player leaves a PRESENT app it has not started NOT_LOADED. A helper Xlet that starts such a menu only when it
++     * reads NOT_LOADED never started it (Shield run 8). Under the 0002 property the public AppProxy state of an Xlet
++     * that only the loader initialised, and that no command has touched since, reads NOT_LOADED. The field stays
++     * PAUSED, so start() still goes straight to startXlet; layer code reads the real state through getRealState().
++     */
+     public int getState() {
++        int real = state;
++        int shown = shownState(real);
++        if (shown != real && org.videolan.ArtTrace.sink != null && stateViewTraces < 8) {
++            stateViewTraces++;
++            org.videolan.ArtTrace.t("AppProxy.getState " + who() + " reported=" + shown + " (PRESENT, never started)");
++        }
++        return shown;
++    }
++
++    private int shownState(int real) {
++        return (presentInitOnly && real == PAUSED && Boolean.getBoolean("org.videolan.bdj.nosecuritymanager"))
++            ? NOT_LOADED : real;
++    }
++
++    protected int getRealState() {
+         return state;
+     }
+ 
++    /* the loader's init of a PRESENT Xlet (BDJLoader.loadN): the only path that may hide the init */
++    protected void initPresent() {
++        AppCommand cmd = new AppCommand(AppCommand.CMD_INIT, PRESENT_INIT);
++        synchronized (cmds) {
++            cmds.addLast(cmd);
++            cmds.notifyAll();
++        }
++    }
++
+     public void load() {
+         AppCommand cmd = new AppCommand(AppCommand.CMD_LOAD, null);
+         synchronized (cmds) {
+@@ -361,7 +392,10 @@
+             }
+             if (cmd == null)
+                 return;
+-            int fromState = state;
++            boolean present = cmd.getCommand() == AppCommand.CMD_INIT && cmd.getArgument() == PRESENT_INIT;
++            int fromState = present ? state : shownState(state);
++            if (!present)
++                presentInitOnly = false;
+             int toState;
+             boolean ret;
+             switch (cmd.getCommand()) {
+@@ -403,7 +437,12 @@
+             default:
+                 return;
+             }
+-            notifyListeners(fromState, toState, !ret);
++            if (present)
++                presentInitOnly = true;
++            /* no event for an init that Xlets do not see (getState still reads NOT_LOADED); a failed init (INVALID)
++               is not hidden, so its event is kept */
++            if (!(present && shownState(state) != state))
++                notifyListeners(fromState, toState, !ret);
+             cmd.release();
+             if (state == DESTROYED)
+                 state = NOT_LOADED;
+@@ -413,6 +452,9 @@
+     private BDJXletContext context;
+     private Xlet xlet;
+     private int state;
++    private volatile boolean presentInitOnly = false;
++    private int stateViewTraces = 0;
++    private static final Object PRESENT_INIT = new Object();
+     private LinkedList listeners = new LinkedList();
+     private LinkedList cmds = new LinkedList();
+     private Thread thread;
+--- a/java/org/videolan/BDJLoader.java
++++ b/java/org/videolan/BDJLoader.java
+@@ -294,7 +294,7 @@
+                     proxys[i].start();
+                 } else if (code == AppEntry.PRESENT) {
+                     logger.info("Init xlet " + i + ": " + appTable[i].getInitialClass());
+-                    proxys[i].init();
++                    proxys[i].initPresent();
+                 } else {
+                     logger.info("Unsupported xlet code (" +code+") xlet " + i + ": " + appTable[i].getInitialClass());
+                 }
+--- a/java/org/videolan/IxcRegistryImpl.java
++++ b/java/org/videolan/IxcRegistryImpl.java
+@@ -421,6 +421,11 @@
+      */
+     static final long OWNER_INIT_WAIT_MS = 5000;
+ 
++    /* the layer's own view: 0012 may show a PRESENT Xlet's PAUSED as NOT_LOADED to Xlets */
++    static int realState(org.dvb.application.AppProxy proxy) {
++        return proxy instanceof BDJAppProxy ? ((BDJAppProxy)proxy).getRealState() : proxy.getState();
++    }
++
+     static long awaitOwnerInit(BDJXletContext owner, String path) {
+         if (owner == null || !Boolean.getBoolean("org.videolan.bdj.nosecuritymanager")
+             || owner == BDJXletContext.getCurrentContext())
+@@ -431,14 +436,14 @@
+             return -1;
+         long t0 = System.currentTimeMillis();
+         try {
+-            while (proxy.getState() == org.dvb.application.DVBJProxy.LOADED && !owner.isReleased()
++            while (realState(proxy) == org.dvb.application.DVBJProxy.LOADED && !owner.isReleased()
+                    && System.currentTimeMillis() - t0 < OWNER_INIT_WAIT_MS)
+                 Thread.sleep(10);
+         } catch (InterruptedException e) {
+             Thread.currentThread().interrupt();
+         }
+         long ms = System.currentTimeMillis() - t0;
+-        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("Ixc.lookup " + path + " ownerState=" + proxy.getState() + " waitedMs=" + ms);
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("Ixc.lookup " + path + " ownerState=" + realState(proxy) + " waitedMs=" + ms);
+         return ms;
+     }
+ 

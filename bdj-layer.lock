@@ -1,0 +1,6 @@
+# Pins for scripts/build-bdj-layer-ios.sh (#983, the BD-J Java layer on iOS).
+# BDJHost/layer (shim, art, patches) is vendored unchanged from the Android build's research/bdj at this
+# source revision; the libbluray tarball itself is the one pinned in bluray-ios.lock. Re-vendor all three
+# folders together and update the revision and the patch count.
+layer_src_rev=5564648819bcc4325f06d32dd154cc471d2ff935
+layer_patches=17

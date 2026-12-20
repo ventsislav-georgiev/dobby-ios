@@ -1,0 +1,98 @@
+import com.solarflare.dobby.player.bdj.IosBdj;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.util.function.BiFunction;
+import java.util.zip.CRC32;
+import java.util.zip.Deflater;
+
+/**
+ * #983: the iOS equivalent of the Android build's disc harness self-test (scripts/disc-host.sh --self-test, its BD-J
+ * part): the layer in java.base, the loader libbluray gets, the image and font hooks on ImageIO and CoreText, then one
+ * frame drawn through the layer's own java.awt into an ARGB buffer. BDJHost/native/bdj_host.c's test main calls
+ * {@link #run()} in a VM it created in-process; a non-zero result is the number of failed checks.
+ */
+public final class BdjSelfTest {
+    private static int fails, passes;
+
+    private static void check(boolean ok, String what) {
+        System.out.println((ok ? "PASS " : "FAIL ") + what);
+        if (ok) passes++; else fails++;
+    }
+
+    /** A 2x1 RGBA PNG: (255,127,0,128) then fully transparent. */
+    static byte[] png() throws Exception {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        o.write(new byte[] {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10});
+        chunk(o, "IHDR", ByteBuffer.allocate(13).putInt(2).putInt(1).put((byte) 8).put((byte) 6).put((byte) 0).put((byte) 0).put((byte) 0).array());
+        Deflater d = new Deflater();
+        d.setInput(new byte[] {0, (byte) 255, 127, 0, (byte) 128, 0, 0, 0, 0});
+        d.finish();
+        byte[] z = new byte[64];
+        int n = d.deflate(z);
+        chunk(o, "IDAT", java.util.Arrays.copyOf(z, n));
+        chunk(o, "IEND", new byte[0]);
+        return o.toByteArray();
+    }
+
+    private static void chunk(ByteArrayOutputStream o, String type, byte[] data) throws Exception {
+        byte[] t = type.getBytes("US-ASCII");
+        o.write(ByteBuffer.allocate(4).putInt(data.length).array());
+        o.write(t);
+        o.write(data);
+        CRC32 c = new CRC32();
+        c.update(t);
+        c.update(data);
+        o.write(ByteBuffer.allocate(4).putInt((int) c.getValue()).array());
+    }
+
+    @SuppressWarnings("unchecked")
+    public static int run() throws Exception {
+        long t0 = System.nanoTime();
+        ClassLoader l = IosBdj.prepare();
+        check(Class.forName("java.awt.Component", false, l).getModule().getName().equals("java.base"), "bdj: the layer's java.awt is in java.base");
+        boolean arrays;
+        try {
+            arrays = l.loadClass("[Ljava.lang.String;") == String[].class;
+        } catch (ClassNotFoundException e) {
+            arrays = false;
+        }
+        check(arrays, "bdj: the loader libbluray gets answers array names (bdjo.c String[])");
+
+        BiFunction<byte[], int[], int[]> dec = (BiFunction<byte[], int[], int[]>) Class.forName("org.videolan.ArtImages", true, l).getField("decoder").get(null);
+        int[] wh = new int[2];
+        int[] argb = dec.apply(png(), wh);
+        check(argb != null && wh[0] == 2 && wh[1] == 1 && (argb[0] & 0xffff00ff) == 0x80ff0000 && Math.abs(((argb[0] >> 8) & 0xff) - 127) <= 2 && argb[1] == 0,
+                "bdj: ImageIO decodes the PNG to straight ARGB " + (argb == null ? "null" : Integer.toHexString(argb[0])));
+        check(dec.apply(new byte[] {1, 2, 3, 4}, new int[2]) == null, "bdj: ImageIO refuses bytes that are no image");
+
+        BiFunction<String, Object[], Object> fonts = (BiFunction<String, Object[], Object>) Class.forName("org.videolan.ArtFonts", true, l).getField("backend").get(null);
+        Object face = fonts.apply("load", new Object[] {"Lucida Sans", 0, 32});
+        int[] m = (int[]) fonts.apply("metrics", new Object[] {face});
+        int[] mask = (int[]) fonts.apply("render", new Object[] {face, "Menu"});
+        int w = (Integer) fonts.apply("width", new Object[] {face, "Menu"});
+        check(face != null && m[0] > 0 && m[1] > 0 && m[3] > 0 && w > 0, "bdj: CoreText face, metrics and width");
+        check(mask != null && mask[0] >= w && mask[3] > 0 && mask[3] < mask[1], "bdj: CoreText renders a text mask");
+        Object bold = fonts.apply("load", new Object[] {"Lucida Sans", 1, 32});
+        check(bold != null && (Integer) fonts.apply("width", new Object[] {bold, "Menu"}) >= w, "bdj: CoreText bold face");
+
+        // one frame through the layer's own java.awt (DVB image, BDGraphics, ArtFonts text) into an ARGB buffer
+        check(org.videolan.GUIManager.createInstance() != null, "frame: the layer's root window (GUIManager, as BDJLoader makes it for a title)");
+        org.dvb.ui.DVBBufferedImage img = new org.dvb.ui.DVBBufferedImage(160, 48); // what disc Xlets draw into
+        java.awt.Graphics g = img.getGraphics();
+        g.setColor(new java.awt.Color(0, 0, 128));
+        g.fillRect(0, 0, 160, 48);
+        g.setColor(java.awt.Color.white);
+        g.setFont(new java.awt.Font("SansSerif", java.awt.Font.PLAIN, 28));
+        g.drawString("Menu", 8, 36);
+        g.dispose();
+        int[] frame = new int[160 * 48];
+        img.getRGB(0, 0, 160, 48, frame, 0, 160);
+        int text = 0;
+        for (int p : frame) if ((p & 0xff) > 200 && ((p >> 16) & 0xff) > 200) text++;
+        check((frame[0] & 0xffffffff) == 0xff000080, "frame: background fill in ARGB " + Integer.toHexString(frame[0]));
+        check(text > 40 && text < 160 * 48 / 2, "frame: text pixels drawn through ArtFonts (" + text + ")");
+
+        System.out.println("bdj-selftest: " + passes + " passed, " + fails + " failed, " + (System.nanoTime() - t0) / 1_000_000 + " ms");
+        return fails;
+    }
+}

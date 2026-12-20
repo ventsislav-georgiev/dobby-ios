@@ -1,0 +1,1 @@
+package java.rmi; public class RemoteException extends java.io.IOException { public Throwable detail; public RemoteException() {} public RemoteException(String s) { super(s); } public RemoteException(String s, Throwable ex) { super(s, ex); detail = ex; } }

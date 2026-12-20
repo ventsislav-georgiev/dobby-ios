@@ -480,3 +480,7 @@ SUCH HOLDER OR OTHER PARTY HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGES.
 
                      END OF TERMS AND CONDITIONS
+
+BD-J layer (#983): the app bundle carries bdj/layer-native.jar, libbluray 1.5.0's BD-J Java layer (LGPL-2.1-or-later)
+built by scripts/build-bdj-layer-ios.sh from the pinned release tarball with the changes in BDJHost/layer
+(patches, the java.awt shim and the host hook classes), all in this repository.

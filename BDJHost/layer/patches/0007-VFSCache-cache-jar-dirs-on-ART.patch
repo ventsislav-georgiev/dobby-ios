@@ -1,0 +1,310 @@
+--- a/java/org/videolan/VFSCache.java
++++ b/java/org/videolan/VFSCache.java
+@@ -58,6 +58,9 @@
+         vfsRoot   = System.getProperty("bluray.vfs.root");
+ 
+         if (vfsRoot == null) {
++            String store = discStore();
++            if (store != null)
++                cacheRoot = store;
+             System.err.println("disc root is in UDF");
+             System.setProperty("bluray.vfs.root", cacheRoot);
+             vfsRoot = cacheRoot;
+@@ -157,7 +160,7 @@
+             return;
+         }
+ 
+-        Libbluray.cacheBdRomFile(relPath, dstPath);
++        cacheFile(relPath, dstPath);
+ 
+         logger.info("cached " + relPath);
+     }
+@@ -169,8 +172,8 @@
+             String[] subFiles = Libbluray.listBdFiles(relPath, true);
+             if (subFiles != null) {
+                 copyJarDir(relPath, subFiles);
+-            } else {
+-                Libbluray.cacheBdRomFile(relPath, cacheRoot + relPath);
++            } else if (partDir == null || !BDFileSystem.nativeFileExists(cacheRoot + relPath)) {
++                cacheFile(relPath, cacheRoot + relPath);
+             }
+         }
+     }
+@@ -200,11 +203,251 @@
+                 copyJarDir(appCaches[i].getRefToName());
+             } else {
+                 logger.error("unknown AppCache type " + appCaches[i].getType());
++            }
++        }
++        cacheJarDirsEagerly();
++        }
++    }
++
++    /*
++     * ART (Dobby): without a SecurityManager (patches/0002) BDJSecurityManager.checkRead never calls
++     * accessFile(), and java.io.File / FileInputStream cannot be redirected, so a disc file under
++     * bluray.vfs.root is never cached on demand. With the disc in UDF (cacheAll), copy every file in
++     * the subdirectories of BDMV/JAR at each title start (copied files are kept; an Xlet reads its settings from BDMV/JAR/<dir>/ by path),
++     * bounded: the copy stops once EAGER_MAX_FILES files or EAGER_MAX_BYTES bytes are cached.
++     * The byte bound covers a whole menu's assets: one disc keeps 74 MB of images and settings in these
++     * subdirectories (64 MiB stopped before the settings its menu reads at start). Two passes: every file but a
++     * .jar first, then the .jar files: a jar a title runs from comes through its app cache entries above
++     * (unbounded, as upstream), so a jar here only serves a read by path and must not use up the bound first.
++     * Dobby #873: progress is published in the system property PROGRESS_PROPERTY as "<state> <files> <bytes> <ms>"
++     * (state sync while a title start copies, then done): the app's no-output fallback waits while it moves and its
++     * preparing notice shows it.
++     */
++    private static final int EAGER_MAX_FILES = 4096;
++    private static final long EAGER_MAX_BYTES = 256L * 1024 * 1024;
++    static final String PROGRESS_PROPERTY = "dobby.bdj.copy";
++    private int eagerFiles = 0;
++    private long eagerBytes = 0;
++    private int eagerCopied = 0;
++    private long eagerStartMs;
++
++    private void publish(String state) {
++        System.setProperty(PROGRESS_PROPERTY, state + " " + eagerFiles + " " + eagerBytes + " "
++                           + (System.currentTimeMillis() - eagerStartMs));
++    }
++
++    /*
++     * Dobby #873: the copy kept per disc across sessions. When the app sets STORE_PROPERTY (a folder it owns and
++     * prunes, least recently used first) and the disc is in UDF, cacheRoot is STORE_PROPERTY/<disc key>/ instead of
++     * a temporary folder, so a second open of the same disc finds every file and copies nothing. The key (discKey)
++     * covers the disc's content, not only its names: discs built from one authoring template share every name.
++     * A file goes to STORE_PROPERTY/.part/ first and is renamed in (cacheFile), so a session killed mid-copy never
++     * leaves half a file for the next one. The folder's time is set at each open: the app's prune reads it.
++     */
++    static final String STORE_PROPERTY = "dobby.bdj.copy.root";
++    /* the key scheme: a folder named by an older scheme (names only, no prefix) is never reused; the prune drops it */
++    static final String KEY_SCHEME = "c2-";
++    private File partDir = null;
++    private int partSeq = 0;
++
++    private String discStore() {
++        String root = System.getProperty(STORE_PROPERTY);
++        if (root == null || !"true".equals(System.getProperty("org.videolan.bdj.nosecuritymanager")))
++            return null;
++        File part = new File(root, ".part");
++        File[] stale = part.listFiles();
++        for (int i = 0; stale != null && i < stale.length; i++)
++            stale[i].delete();
++        if (!part.isDirectory() && !part.mkdirs()) {
++            logger.error("disc file store not writable: " + root);
++            return null;
++        }
++        long t0 = System.currentTimeMillis();
++        String key = discKey(part);
++        if (key == null)
++            return null;
++        File dir = new File(root, key);
++        if (!dir.isDirectory() && !dir.mkdirs()) {
++            logger.error("disc file store not writable: " + root);
++            return null;
++        }
++        dir.setLastModified(System.currentTimeMillis());
++        partDir = part;
++        logger.info("disc file store " + key + (new File(dir, jarDir).isDirectory() ? " (kept)" : " (new)")
++                    + ", key in " + (System.currentTimeMillis() - t0) + " ms");
++        return dir.getPath() + File.separator;
++    }
++
++    /*
++     * The disc key: SHA-1 over the bytes of BDMV/index.bdmv, BDMV/MovieObject.bdmv, CERTIFICATE/id.bdmv (where
++     * present) and every BDMV/BDJO file (a few KB in all), plus the name and size of every file under BDMV/JAR,
++     * recursively (Libbluray.bdRomFileSize: the size from the file entry, no jar is read). Null, so no kept copy,
++     * when a size is unknown. tmpDir takes each small file while it is hashed.
++     */
++    static String discKey(File tmpDir) {
++        try {
++            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-1");
++            long t0 = System.currentTimeMillis();
++            String[] files = { "BDMV" + File.separator + "index.bdmv", "BDMV" + File.separator + "MovieObject.bdmv",
++                               "CERTIFICATE" + File.separator + "id.bdmv" };
++            for (int i = 0; i < files.length; i++)
++                digestBytes(md, files[i], tmpDir);
++            long t1 = System.currentTimeMillis();
++            String bdjo = "BDMV" + File.separator + "BDJO";
++            String[] names = sorted(Libbluray.listBdFiles(bdjo, true));
++            md.update(("dir " + bdjo + " " + (names == null ? -1 : names.length) + "\n").getBytes("UTF-8"));
++            for (int i = 0; names != null && i < names.length; i++)
++                digestBytes(md, bdjo + File.separator + names[i], tmpDir);
++            long t2 = System.currentTimeMillis();
++            if (!digestSizes(md, "BDMV" + File.separator + "JAR"))
++                return null;
++            logger.info("disc key phases: bdmv " + (t1 - t0) + " ms, bdjo " + (t2 - t1) + " ms ("
++                        + (names == null ? 0 : names.length) + " files), jar sizes " + (System.currentTimeMillis() - t2) + " ms");
++            byte[] h = md.digest();
++            StringBuffer sb = new StringBuffer(KEY_SCHEME);
++            for (int i = 0; i < 12; i++)
++                sb.append(Integer.toHexString((h[i] & 0xff) | 0x100).substring(1));
++            return sb.toString();
++        } catch (Exception e) {
++            logger.error("disc key: " + e);
++            return null;
++        }
++    }
++
++    private static String[] sorted(String[] names) {
++        if (names != null)
++            java.util.Arrays.sort(names);
++        return names;
++    }
++
++    /* one small disc file's name, length and bytes (an absent file counts as length -1) */
++    private static void digestBytes(java.security.MessageDigest md, String relPath, File tmpDir) throws IOException {
++        File tmp = new File(tmpDir, "key");
++        tmp.delete();
++        byte[] data = null;
++        if (Libbluray.cacheBdRomFile(relPath, tmp.getPath())) {
++            data = new byte[(int)tmp.length()];
++            InputStream in = new FileInputStream(tmp);
++            try {
++                int off = 0, n;
++                while (off < data.length && (n = in.read(data, off, data.length - off)) > 0)
++                    off += n;
++            } finally {
++                in.close();
+             }
+         }
++        tmp.delete();
++        md.update(("file " + relPath + " " + (data == null ? -1 : data.length) + "\n").getBytes("UTF-8"));
++        if (data != null)
++            md.update(data);
++    }
++
++    /* the name and size of every file under relDir, recursively; false when a size is unknown */
++    private static boolean digestSizes(java.security.MessageDigest md, String relDir) throws IOException {
++        String[] names = sorted(Libbluray.listBdFiles(relDir, true));
++        md.update(("dir " + relDir + " " + (names == null ? -1 : names.length) + "\n").getBytes("UTF-8"));
++        for (int i = 0; names != null && i < names.length; i++) {
++            String relPath = relDir + File.separator + names[i];
++            if (Libbluray.listBdFiles(relPath, true) != null) {
++                if (!digestSizes(md, relPath))
++                    return false;
++                continue;
++            }
++            long size = Libbluray.bdRomFileSize(relPath);
++            if (size < 0) {
++                logger.error("disc key: no size for " + relPath);
++                return false;
++            }
++            md.update(("file " + names[i] + " " + size + "\n").getBytes("UTF-8"));
+         }
++        return true;
+     }
+ 
++    /* one disc file into the cache: through partDir and a rename when the cache is kept (discStore) */
++    private boolean cacheFile(String relPath, String dstPath) {
++        if (partDir == null)
++            return Libbluray.cacheBdRomFile(relPath, dstPath);
++        File dst = new File(dstPath);
++        dst.getParentFile().mkdirs();
++        File part = new File(partDir, Integer.toString(partSeq++));
++        if (Libbluray.cacheBdRomFile(relPath, part.getPath()) && part.renameTo(dst))
++            return true;
++        part.delete();
++        return false;
++    }
++
++    private void cacheJarDirsEagerly() {
++        if (!cacheAll || !"true".equals(System.getProperty("org.videolan.bdj.nosecuritymanager")))
++            return;
++        eagerFiles = 0;
++        eagerBytes = 0;
++        eagerCopied = 0;
++        eagerStartMs = System.currentTimeMillis();
++        publish("sync");
++        try {
++            cacheJarDirsInOrder();
++        } finally {
++            publish("done");
++        }
++    }
++
++    private void cacheJarDirsInOrder() {
++        String root = "BDMV" + File.separator + "JAR";
++        String[] names = Libbluray.listBdFiles(root, true);
++        if (names == null)
++            return;
++        boolean more = true;
++        for (int pass = 0; pass < 2 && more; pass++) {
++            long t0 = System.currentTimeMillis();
++            int files0 = eagerFiles;
++            long bytes0 = eagerBytes;
++            for (int i = 0; i < names.length && more; i++) {
++                String relPath = jarDir + names[i];
++                String[] files = Libbluray.listBdFiles(relPath, true);
++                if (files != null)
++                    more = cacheDirEagerly(relPath, files, pass == 1);
++            }
++            logger.info("cached " + (eagerFiles - files0) + (pass == 1 ? " jar" : " data") + " files ("
++                        + (eagerBytes - bytes0) + " bytes) in " + (System.currentTimeMillis() - t0) + " ms");
++        }
++        logger.info("cached " + eagerFiles + " files (" + eagerBytes + " bytes, " + eagerCopied + " copied from the disc) under "
++                    + jarDir + " in " + (System.currentTimeMillis() - eagerStartMs) + " ms");
++    }
++
++    private static boolean isJar(String name) {
++        return name.toLowerCase().endsWith(".jar");
++    }
++
++    private boolean cacheDirEagerly(String relDir, String[] files, boolean jars) {
++        for (int i = 0; i < files.length; i++) {
++            String relPath = relDir + File.separator + files[i];
++            String[] subFiles = Libbluray.listBdFiles(relPath, true);
++            if (subFiles != null) {
++                if (!cacheDirEagerly(relPath, subFiles, jars))
++                    return false;
++                continue;
++            }
++            if (isJar(files[i]) != jars)
++                continue;
++            if (eagerFiles >= EAGER_MAX_FILES || eagerBytes >= EAGER_MAX_BYTES) {
++                logger.error("disc file cache budget reached at " + relPath);
++                return false;
++            }
++            String dstPath = cacheRoot + relPath;
++            if (!BDFileSystem.nativeFileExists(dstPath)) {
++                if (!cacheFile(relPath, dstPath)) {
++                    logger.error("error caching " + relPath);
++                    continue;
++                }
++                eagerCopied++;
++            }
++            eagerFiles++;
++            eagerBytes += new File(dstPath).length();
++            publish("sync");
++        }
++        return true;
++    }
++
+     protected File addFont(String fontFile) {
+ 
+         String relPath = fontDir + fontFile;
+--- a/java/org/videolan/Libbluray.java
++++ b/java/org/videolan/Libbluray.java
+@@ -583,6 +583,15 @@
+ 
+     public static String[] listBdFiles(String path, boolean onlyBdRom) {
+         return listBdFilesN(nativePointer, path, onlyBdRom);
++    }
++
++    /* Dobby #873: a disc file's size from its file entry (native patch 0003), no data read; -1 when absent or unknown */
++    public static long bdRomFileSize(String path) {
++        try {
++            return bdRomFileSizeN(nativePointer, path);
++        } catch (UnsatisfiedLinkError e) {
++            return -1;
++        }
+     }
+ 
+     /*
+@@ -903,6 +912,7 @@
+     private static native int setVirtualPackageN(long np, String vpPath, boolean psrBackup);
+     private static native int cacheBdRomFileN(long np, String path, String cachePath);
+     private static native String[] listBdFilesN(long np, String path, boolean onlyBdRom);
++    private static native long bdRomFileSizeN(long np, String path);
+     private static native Bdjo getBdjoN(long np, String name);
+     private static native void updateGraphicN(long np, int width, int height, int[] rgbArray,
+                                               int x0, int y0, int x1, int y1);

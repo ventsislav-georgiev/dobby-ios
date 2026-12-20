@@ -1,0 +1,52 @@
+--- a/java/org/videolan/VFSCache.java
++++ b/java/org/videolan/VFSCache.java
+@@ -71,9 +71,39 @@
+             vfsRoot = vfsRoot + File.separator;
+         }
+         vfsRootLength = vfsRoot.length();
++        startDiscVfs();
+     }
+ 
+     /*
++     * Dobby #923: upstream lists a directory under the VFS root from the disc (BDFileSystem.list) and copies a disc
++     * file on access (BDJSecurityManager.checkRead -> accessFile). In process neither runs (java.io excluded, no
++     * SecurityManager), so with the disc in UDF (cacheAll) a folder other than BDMV/JAR looked empty to an Xlet (a
++     * menu framework lists BDMV/PLAYLIST and reads each .mpls: "no such playlist", no menu). DiscVfs gives the
++     * Xlet's own java.io (XletFile and its siblings) the disc's listing and the copy, through cacheFile.
++     */
++    private volatile DiscVfs discVfs = null;
++
++    private void startDiscVfs() {
++        if (!cacheAll || !"true".equals(System.getProperty("org.videolan.bdj.nosecuritymanager")))
++            return;
++        final DiscVfs d = new DiscVfs(vfsRoot, new DiscVfs.Disc() {
++            public String[] list(String relPath) {
++                return Libbluray.listBdFiles(relPath, false);
++            }
++
++            public boolean copy(String relPath) {
++                long t0 = System.currentTimeMillis();
++                boolean ok = cacheFile(relPath, cacheRoot + relPath);
++                if (ok)
++                    logger.info("copied " + relPath + " on access in " + (System.currentTimeMillis() - t0) + " ms");
++                return ok;
++            }
++        });
++        discVfs = d;
++        DiscVfs.activate(d);
++    }
++
++    /*
+      *
+      */
+ 
+@@ -493,6 +523,9 @@
+ 
+     /* the session ends: no copy after this, and one in flight ends before the disc closes under it */
+     void stopCopy() {
++        DiscVfs d = discVfs; // Dobby #923
++        if (d != null)
++            DiscVfs.deactivate(d);
+         LazyDiscCopy c = lazy;
+         if (c == null)
+             return;

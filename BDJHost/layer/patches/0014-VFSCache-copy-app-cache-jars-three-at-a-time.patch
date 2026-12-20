@@ -1,0 +1,94 @@
+--- a/java/org/videolan/VFSCache.java
++++ b/java/org/videolan/VFSCache.java
+@@ -188,6 +188,53 @@
+         }
+         copyJarDir(relPath, files);
+         logger.info("cached " + relPath);
++    }
++
++    /*
++     * Dobby #917: the app cache's jars, JAR_COPIES at a time. Each copy waits on the link's round trips more than on
++     * its bandwidth (11 jars took 7.7 s one by one), and the disc reader streams each copy on its own connection.
++     */
++    static final int JAR_COPIES = 3;
++
++    private void copyJarFiles(final java.util.List names) {
++        long t0 = System.currentTimeMillis();
++        int n = Math.min(JAR_COPIES, names.size());
++        if (n <= 1) {
++            for (int i = 0; i < names.size(); i++)
++                copyJarFile((String) names.get(i));
++            return;
++        }
++        final int[] next = new int[1];
++        Thread[] threads = new Thread[n];
++        for (int t = 0; t < n; t++) {
++            threads[t] = new Thread(new Runnable() {
++                public void run() {
++                    while (true) {
++                        String name;
++                        synchronized (next) {
++                            if (next[0] >= names.size())
++                                return;
++                            name = (String) names.get(next[0]++);
++                        }
++                        copyJarFile(name);
++                    }
++                }
++            }, "dobby-jar-copy-" + t);
++            threads[t].start();
++        }
++        boolean interrupted = false;
++        for (int t = 0; t < n; t++) {
++            while (threads[t].isAlive()) {
++                try {
++                    threads[t].join();
++                } catch (InterruptedException e) {
++                    interrupted = true;
++                }
++            }
++        }
++        if (interrupted)
++            Thread.currentThread().interrupt();
++        logger.info("cached " + names.size() + " jars, " + n + " at a time, in " + (System.currentTimeMillis() - t0) + " ms");
+     }
+ 
+     /*
+@@ -196,9 +243,15 @@
+      */
+     protected void add(AppCache[] appCaches) {
+         synchronized (lock) {
++        java.util.List jars = new java.util.ArrayList();
+         for (int i = 0; i < appCaches.length; i++) {
++            if (appCaches[i].getType() == AppCache.JAR_FILE)
++                jars.add(appCaches[i].getRefToName() + ".jar");
++        }
++        copyJarFiles(jars);
++        for (int i = 0; i < appCaches.length; i++) {
+             if (appCaches[i].getType() == AppCache.JAR_FILE) {
+-                copyJarFile(appCaches[i].getRefToName() + ".jar");
++                continue; // copied above
+             } else if (appCaches[i].getType() == AppCache.DIRECTORY) {
+                 copyJarDir(appCaches[i].getRefToName());
+             } else {
+@@ -250,6 +303,11 @@
+     private File partDir = null;
+     private int partSeq = 0;
+ 
++    /* Dobby #917: jars are copied on several threads (copyJarFiles) */
++    private synchronized int nextPart() {
++        return partSeq++;
++    }
++
+     private String discStore() {
+         String root = System.getProperty(STORE_PROPERTY);
+         if (root == null || !"true".equals(System.getProperty("org.videolan.bdj.nosecuritymanager")))
+@@ -369,7 +427,7 @@
+             return Libbluray.cacheBdRomFile(relPath, dstPath);
+         File dst = new File(dstPath);
+         dst.getParentFile().mkdirs();
+-        File part = new File(partDir, Integer.toString(partSeq++));
++        File part = new File(partDir, Integer.toString(nextPart()));
+         if (Libbluray.cacheBdRomFile(relPath, part.getPath()) && part.renameTo(dst))
+             return true;
+         part.delete();

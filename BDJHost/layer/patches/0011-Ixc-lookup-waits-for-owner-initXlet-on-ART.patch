@@ -1,0 +1,46 @@
+--- a/java/org/videolan/IxcRegistryImpl.java
++++ b/java/org/videolan/IxcRegistryImpl.java
+@@ -413,6 +413,35 @@
+         }
+     }
+ 
++    /*
++     * #823 (ART): a menu Xlet that binds its remote object early in initXlet can still be initialising when an
++     * autostarted Xlet looks the object up and calls it at once. Upstream sleeps 200 ms for one known path (below);
++     * in process on ART initXlet runs much longer, so under the 0002 property wait, bounded, until the owner's
++     * initXlet has returned (its AppProxy leaves LOADED). Never for a lookup from the owner itself.
++     */
++    static final long OWNER_INIT_WAIT_MS = 5000;
++
++    static long awaitOwnerInit(BDJXletContext owner, String path) {
++        if (owner == null || !Boolean.getBoolean("org.videolan.bdj.nosecuritymanager")
++            || owner == BDJXletContext.getCurrentContext())
++            return -1;
++        org.dvb.application.AppProxy proxy = org.dvb.application.AppsDatabase.getAppsDatabase()
++            .getAppProxy((org.dvb.application.AppID)owner.getXletProperty("org.dvb.application.appid"));
++        if (proxy == null)
++            return -1;
++        long t0 = System.currentTimeMillis();
++        try {
++            while (proxy.getState() == org.dvb.application.DVBJProxy.LOADED && !owner.isReleased()
++                   && System.currentTimeMillis() - t0 < OWNER_INIT_WAIT_MS)
++                Thread.sleep(10);
++        } catch (InterruptedException e) {
++            Thread.currentThread().interrupt();
++        }
++        long ms = System.currentTimeMillis() - t0;
++        if (org.videolan.ArtTrace.sink != null) org.videolan.ArtTrace.t("Ixc.lookup " + path + " ownerState=" + proxy.getState() + " waitedMs=" + ms);
++        return ms;
++    }
++
+     public Remote lookup(XletContext xc, String path)
+         throws NotBoundException, RemoteException {
+ 
+@@ -445,6 +474,7 @@
+         if (null == wrappedObj) {
+             return null;
+         }
++        awaitOwnerInit(wrappedObj.context, path);
+         Object remoteObj = wrapOrCopy(wrappedObj, wrappedObj.context, (BDJXletContext)xc);
+ 
+         Debug("IxcRegistry.lookup(" + path + ") => OK");

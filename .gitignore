@@ -49,3 +49,6 @@ jdk-ios/
 
 # #978: libbluray + libudfread for iOS, built by scripts/build-bluray-ios.sh (output in Vendor/).
 bluray-ios/
+
+# #983: the BD-J layer jar, args and self-test builds (scripts/build-bdj-layer-ios.sh, scripts/bdj-selftest.sh).
+bdj-ios/
