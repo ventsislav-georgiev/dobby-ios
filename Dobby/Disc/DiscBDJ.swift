@@ -49,7 +49,9 @@ enum DiscBDJ {
         _ = dobby_bdj_set_property("dobby.bdj.copy.root", disc.copy.path)
         // a BDMV folder (no UDF volume): the layer copies its small files ahead (patch 0017)
         _ = dobby_bdj_set_property("dobby.bdj.disc.folder", volume == nil ? "true" : nil)
-        return true
+        // #985: the disc's code reads and writes only in this disc's store (libbluray hands the disc itself to the
+        // layer through its own reads); no store confinement, no BD-J
+        return dobby_bdj_confine(disc.folder.path, nil) == JNI_OK
     }
 }
 #endif

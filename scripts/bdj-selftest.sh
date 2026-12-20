@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 MODE=${1:?usage: bdj-selftest.sh sim <udid> | mac | disc <udid>}
 BDJ=${BDJ_OUT:-$PWD/bdj-ios/out}
 RUN=${BDJ_SELFTEST_DIR:-$PWD/bdj-ios/selftest-$MODE}
-SRC="BDJHost/native/bdj_host.c BDJHost/native/host_media.c Tests/bdj-host/selftest_main.c"
+SRC="BDJHost/native/bdj_host.c BDJHost/native/host_media.c BDJHost/native/bdj_sandbox.c Tests/bdj-host/selftest_main.c"
 FW="-framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO"
 for f in layer-native.jar jvm-ios.args bdj-host.jar bdj-selftest.jar; do [ -f "$BDJ/$f" ] || { echo "no $BDJ/$f: run scripts/build-bdj-layer-ios.sh" >&2; exit 1; }; done
 /bin/rm -rf "${RUN:?}"; mkdir -p "$RUN/bdj"; cp "$BDJ"/*.jar "$BDJ"/jvm-ios.args "$RUN/bdj/"
@@ -40,11 +40,11 @@ if [ "$MODE" = disc ]; then
   [ -d "$BF/Bluray.framework" ] || { echo "no $BF/Bluray.framework: run scripts/build-bluray-ios.sh" >&2; exit 1; }
   [ -f "$FIX" ] || { echo "no $FIX (BD_FIXTURE)" >&2; exit 1; }
   mkdir -p "$RUN/xlet"
-  "$JDK/bin/javac" --release 8 -nowarn -cp "$BDJ/layer-native.jar" -d "$RUN/xlet" Tests/bdj-host/xlet/DobbyTestXlet.java
+  "$JDK/bin/javac" --release 8 -nowarn -cp "$BDJ/layer-native.jar" -d "$RUN/xlet" Tests/bdj-host/xlet/DobbyTestXlet.java Tests/bdj-host/xlet/SandboxProbe.java
   "$JDK/bin/jar" cf "$RUN/xlet.jar" -C "$RUN/xlet" .
   node Tests/bdj-host/mkdisc.js "$FIX" "$RUN/xlet.jar" "$RUN/disc"
   xcrun --sdk iphonesimulator clang -std=c11 -O1 -Wall -Werror -arch arm64 -mios-simulator-version-min=16.0 -isysroot "$SDK" \
-    -IBDJHost/native -I"$X/Headers" -F"$BF" BDJHost/native/bdj_host.c BDJHost/native/host_media.c Tests/bdj-host/disc_main.c \
+    -IBDJHost/native -I"$X/Headers" -F"$BF" BDJHost/native/bdj_host.c BDJHost/native/host_media.c BDJHost/native/bdj_sandbox.c Tests/bdj-host/disc_main.c \
     -framework Bluray -Wl,-rpath,"$BF" -Wl,-force_load,"$X/libzerojdk.a" -lc++ -lz $FW -framework Foundation -framework Security \
     -o "$RUN/bdj-disc"
   exec xcrun simctl spawn "$UDID" "$RUN/bdj-disc" "$RUN/bdj" "$RUN/disc" "$RUN/store"

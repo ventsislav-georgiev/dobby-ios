@@ -10,6 +10,21 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "listen_loopback.h"
+#include <libgen.h>
+#include <sys/stat.h>
+
+/* #985: the Xlet's sandbox lines (<store>/sandbox-result.txt, DobbyTestXlet); the count of FAIL lines, or -1 with none */
+static int sandbox_result(const char *store) {
+    char path[1024], line[512];
+    snprintf(path, sizeof path, "%s/sandbox-result.txt", store);
+    FILE *f = fopen(path, "r");
+    if (!f) { printf("FAIL sandbox: the Xlet wrote no result\n"); return -1; }
+    int fails = 0, lines = 0;
+    while (fgets(line, sizeof line, f)) { printf("sandbox %s", line); lines++; if (strncmp(line, "PASS ", 5)) fails++; }
+    fclose(f);
+    return lines ? fails : -1;
+}
 
 static int draws, flushes, opaque;
 static uint32_t probe; /* the pixel at 150,150 (inside the Xlet's rectangle) */
@@ -49,6 +64,21 @@ int main(int argc, char **argv) {
     bd_set_player_setting_str(bd, BLURAY_PLAYER_CACHE_ROOT, path);
     snprintf(path, sizeof path, "%s/copy", argv[3]);
     if (dobby_bdj_set_property("dobby.bdj.copy.root", path) != JNI_OK) { printf("FAIL property\n"); return 1; }
+    /* #985: confined to the store (as DiscBDJ.prepare) plus the disc folder, read only (a folder disc is read by path);
+     * the Xlet's cases need a readable file beside the store and a loopback listener */
+    char outside[1024], port[16];
+    char sdir[1024];
+    snprintf(sdir, sizeof sdir, "%s", argv[3]);
+    mkdir(argv[3], 0755);
+    snprintf(outside, sizeof outside, "%s/outside.txt", dirname(sdir));
+    FILE *of = fopen(outside, "w");
+    if (!of || fputs("outside\n", of) < 0 || fclose(of)) { printf("FAIL outside file\n"); return 1; }
+    snprintf(port, sizeof port, "%d", listen_loopback());
+    if (dobby_bdj_confine(argv[3], argv[2]) != JNI_OK || dobby_bdj_set_property("dobby.test.store", argv[3]) != JNI_OK ||
+        dobby_bdj_set_property("dobby.test.outside", outside) != JNI_OK || dobby_bdj_set_property("dobby.test.port", port) != JNI_OK) {
+        printf("FAIL sandbox setup\n");
+        return 1;
+    }
     bd_register_argb_overlay_proc(bd, NULL, argb_cb, NULL);
     if (!bd_play(bd)) { printf("FAIL bd_play\n"); return 1; }
     static unsigned char buf[6144 * 8];
@@ -66,6 +96,9 @@ int main(int argc, char **argv) {
     printf("timing: create_vm=%.0fms first_frame=%.0fms\n", (tvm - t0) * 1000, (now() - tvm) * 1000);
     int ok = opaque > 0 && flushes > 0 && probe == 0xc8ff0000u;
     printf("%s bdj-disc: the Xlet's red rectangle (alpha 200) reached the ARGB overlay\n", ok ? "PASS" : "FAIL");
+    int sf = sandbox_result(argv[3]);
+    printf("%s bdj-disc: the Xlet's sandbox cases (%d failed)\n", sf == 0 ? "PASS" : "FAIL", sf);
+    ok = ok && sf == 0;
     fflush(stdout);
     _exit(ok ? 0 : 1); /* the layer's non-daemon threads would keep DestroyJavaVM waiting (see selftest_main.c) */
 }

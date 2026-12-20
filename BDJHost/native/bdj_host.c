@@ -29,6 +29,10 @@ jint dobby_bdj_create_vm(const char *bdj_dir, const char *extra_cp, JavaVM **vm,
     if (cp && extra_cp) { char *c2 = join(cp, ":", extra_cp); free(cp); cp = c2; }
     owned[o++] = cp;
     owned[o++] = join("--patch-module=java.base=", bdj_dir, "/layer-native.jar");
+    /* #985: libbluray's cache of the disc's files (CacheDir) goes under java.io.tmpdir; the JDK's default (/var/tmp) is
+     * outside an iOS app's container, so it is the process's own temporary directory, which the sandbox allows */
+    const char *tmp = getenv("TMPDIR");
+    if (tmp && tmp[0]) owned[o++] = join("-Djava.io.tmpdir=", tmp, NULL);
     for (int i = 0; i < o; i++) opts[n++].optionString = owned[i];
     static char *fixed[] = {"-Xmx192m", "-Xss1m", "-Dorg.videolan.bdj.nosecuritymanager=true", "-Dfile.encoding=UTF-8"};
     for (size_t i = 0; i < sizeof fixed / sizeof *fixed; i++) opts[n++].optionString = fixed[i];
@@ -49,6 +53,7 @@ jint dobby_bdj_create_vm(const char *bdj_dir, const char *extra_cp, JavaVM **vm,
     if (rc != JNI_OK) { snprintf(err, errlen, "JNI_CreateJavaVM rc=%d", (int)rc); goto out; }
     rc = dobby_bdj_register_media(*env);
     if (rc != JNI_OK) snprintf(err, errlen, "RegisterNatives HostMedia rc=%d", (int)rc);
+    else rc = dobby_bdj_sandbox_install(*env, err, errlen); /* #985: before any Xlet can load */
 out:
     fclose(f);
     for (int i = 0; i < o; i++) free(owned[i]);
@@ -119,6 +124,23 @@ jint dobby_bdj_set_property(const char *key, const char *value) {
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (v) (*env)->DeleteLocalRef(env, v);
     if (k) (*env)->DeleteLocalRef(env, k);
+    if (attached) (*vm)->DetachCurrentThread(vm);
+    return rc;
+}
+
+/* #985: XletSandbox.confine in the shared VM (bdj_host.h). */
+jint dobby_bdj_confine(const char *store, const char *read_root) {
+    pthread_mutex_lock(&shared_mu);
+    JavaVM *vm = shared_vm;
+    pthread_mutex_unlock(&shared_mu);
+    if (!vm || !store) return -1;
+    JNIEnv *env = NULL;
+    int attached = 0;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_8) == JNI_EDETACHED) {
+        if ((*vm)->AttachCurrentThreadAsDaemon(vm, (void **)&env, NULL) != JNI_OK) return -1;
+        attached = 1;
+    }
+    jint rc = dobby_bdj_confine_env(env, store, read_root);
     if (attached) (*vm)->DetachCurrentThread(vm);
     return rc;
 }
