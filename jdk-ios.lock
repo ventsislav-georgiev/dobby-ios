@@ -1,0 +1,17 @@
+# Pins for scripts/build-jdk-ios.sh (BD-J runtime, the OpenJDK Zero interpreter for iOS).
+# Sources only: both are built here from source, nothing prebuilt is fetched. Bump a pin by
+# changing its rev/tag and sha256 together; the script refuses a tarball whose sha256 differs.
+#
+# openjdk/mobile: the OpenJDK project's iOS/Android port (mainline JDK has no iOS target). The
+# GitHub archive of one commit on master; the commit id is the source pointer for the GPL notice.
+jdk_repo=https://github.com/openjdk/mobile
+jdk_rev=c13417aa36f8f44755d0984b58aa735d0b41f233
+jdk_sha256=780fbd845a65412182c88355d0be375f11d36b9e878bb02b30ab319215e9f7f9
+# libffi: the release tarball (Zero calls native methods through ffi_call).
+ffi_repo=https://github.com/libffi/libffi
+ffi_tag=v3.8.3
+ffi_sha256=ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2
+# Lowest iOS the static libraries are built for (the project's deploymentTarget floor).
+ios_min=16.0
+# Modules in the jlinked runtime image the app ships as a resource.
+modules=java.base,java.logging,java.xml

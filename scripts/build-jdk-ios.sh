@@ -1,0 +1,171 @@
+#!/bin/bash
+# #981 (BD-J on iOS, part P2): builds the Java runtime BD-J disc menus run on, from pinned source.
+#
+#   ZeroJDK.xcframework   static library for iOS device (arm64) and iOS simulator (arm64): the
+#                         Zero interpreter libjvm.a plus the JDK's own native libraries (java, nio,
+#                         net, zip, jimage) merged into libzerojdk.a, with jni.h. Zero is a pure
+#                         interpreter (no generated code), so it runs where iOS forbids a JIT.
+#   jdk-runtime/          the jlinked modules image (modules in jdk-ios.lock, zip-9 compressed),
+#                         shipped as an app resource; its java.home for JNI_CreateJavaVM.
+#
+# Sources and their sha256 are pinned in jdk-ios.lock: OpenJDK's mobile port (openjdk/mobile, the
+# `--openjdk-target=aarch64-macos-ios` / `static-libs-image` build its README documents) and the
+# libffi release tarball. Everything is built under $JDK_IOS_WORK (default jdk-ios/, gitignored); a
+# second run with the same lock is a no-op (the stamp holds the lock's sha). OpenJDK is GPLv2 with
+# the Classpath Exception (HotSpot GPLv2): see ThirdPartyNotices/OpenJDK.txt.
+#
+# The app does not link or bundle any of this yet (part P4 adds both). Needs: Xcode, autoconf,
+# and a boot JDK the pinned source accepts (BOOT_JDK, default Homebrew openjdk@27). About 40 min
+# on an M-series Mac for both slices.
+#
+# Usage: scripts/build-jdk-ios.sh            build (or confirm the cache) and verify
+#        scripts/build-jdk-ios.sh --verify   only verify an existing output
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+lock() { sed -n "s/^$1=//p" jdk-ios.lock; }
+JDK_REPO=$(lock jdk_repo) JDK_REV=$(lock jdk_rev) JDK_SHA=$(lock jdk_sha256)
+FFI_REPO=$(lock ffi_repo) FFI_TAG=$(lock ffi_tag) FFI_SHA=$(lock ffi_sha256)
+IOS_MIN=$(lock ios_min) MODULES=$(lock modules)
+WORK="${JDK_IOS_WORK:-$PWD/jdk-ios}"
+OUT="$WORK/out"
+STAMP="$OUT/.stamp"
+LOCK_SHA=$(/usr/bin/shasum -a 256 jdk-ios.lock | cut -c1-64)
+JOBS="${JOBS:-$(/usr/sbin/sysctl -n hw.ncpu)}"
+die() { echo "build-jdk-ios: $*" >&2; exit 1; }
+log() { echo "build-jdk-ios: $*"; }
+
+fetch() {  # url sha256 dest
+  [ -f "$3" ] && [ "$(/usr/bin/shasum -a 256 "$3" | cut -c1-64)" = "$2" ] && return 0
+  mkdir -p "$(dirname "$3")"
+  /usr/bin/curl -fsSL --retry 3 -o "$3.part" "$1"
+  [ "$(/usr/bin/shasum -a 256 "$3.part" | cut -c1-64)" = "$2" ] || die "sha256 mismatch for $1"
+  mv "$3.part" "$3"
+}
+
+unpack() {  # tarball dest-dir: extract once, into a fresh directory
+  [ -f "$2/.unpacked" ] && return 0
+  rm -rf "${2:?}" && mkdir -p "$2"
+  /usr/bin/tar -xzf "$1" -C "$2" --strip-components 1
+  touch "$2/.unpacked"
+}
+
+sdk_of() { case $1 in ios) echo iphoneos ;; ios-sim) echo iphonesimulator ;; esac; }
+min_flag() { case $1 in ios) echo "-mios-version-min=$IOS_MIN" ;; ios-sim) echo "-mios-simulator-version-min=$IOS_MIN" ;; esac; }
+
+# libffi for one slice, static, installed under $WORK/ffi/<slice>.
+build_ffi() {
+  local slice=$1 prefix="$WORK/ffi/$1" sdk cc
+  [ -f "$prefix/lib/libffi.a" ] && return 0
+  sdk=$(xcrun --sdk "$(sdk_of "$slice")" --show-sdk-path)
+  cc="$(xcrun --sdk "$(sdk_of "$slice")" -f clang) -arch arm64 -isysroot $sdk $(min_flag "$slice")"
+  rm -rf "${WORK:?}/ffi-build/$slice" && mkdir -p "$WORK/ffi-build/$slice"
+  ( cd "$WORK/ffi-build/$slice" && \
+    CC="$cc" CXX="$cc" "$WORK/src/libffi/configure" --host=aarch64-apple-darwin --prefix="$prefix" \
+      --disable-shared --enable-static --disable-docs --disable-multi-os-directory \
+    && make -j"$JOBS" install ) > "$WORK/logs/ffi-$slice.log" 2>&1 || die "libffi $slice failed: $WORK/logs/ffi-$slice.log"
+}
+
+# OpenJDK (Zero) for one slice: configure + static-libs-image + jmods in $WORK/build/<slice>.
+build_jdk() {
+  local slice=$1 dir="$WORK/build/$1" sdk min extra=()
+  [ -f "$dir/images/static-libs/lib/zero/libjvm.a" ] && [ -d "$dir/images/jmods" ] && return 0
+  sdk=$(xcrun --sdk "$(sdk_of "$slice")" --show-sdk-path)
+  min=$(min_flag "$slice")
+  # The device build makes the build-machine JDK (same version) that runs jlink and the
+  # simulator configure; the simulator build reuses it instead of building its own.
+  [ "$slice" = ios-sim ] && extra=(--with-build-jdk="$WORK/build/ios/buildjdk/jdk")
+  mkdir -p "$dir"
+  ( cd "$dir" && bash "$WORK/src/jdk/configure" \
+      --openjdk-target=aarch64-macos-ios --with-sysroot="$sdk" \
+      --with-jvm-variants=zero --with-debug-level=release --with-native-debug-symbols=none \
+      --enable-headless-only --disable-warnings-as-errors \
+      --with-libffi-include="$WORK/ffi/$slice/include" --with-libffi-lib="$WORK/ffi/$slice/lib" \
+      --with-cups-include="$WORK/cups-include" \
+      --with-boot-jdk="$BOOT_JDK" \
+      --with-extra-cflags="$min" --with-extra-cxxflags="$min" --with-extra-ldflags="$min" \
+      ${extra[@]+"${extra[@]}"} \
+    && make LOG=warn JOBS="$JOBS" static-libs-image jmods ) > "$WORK/logs/jdk-$slice.log" 2>&1 \
+    || die "OpenJDK $slice failed: $WORK/logs/jdk-$slice.log"
+}
+
+# One static archive per slice: libjvm.a and the JDK native libraries java.base needs.
+merge_slice() {
+  local slice=$1 lib="$WORK/build/$1/images/static-libs/lib" libs=()
+  for a in zero/libjvm.a libjava.a libjimage.a libnio.a libnet.a libzip.a libverify.a; do
+    [ -f "$lib/$a" ] && libs+=("$lib/$a")
+  done
+  [ -f "$lib/zero/libjvm.a" ] || die "no libjvm.a for $slice"
+  mkdir -p "$WORK/merged/$slice"
+  xcrun libtool -static -no_warning_for_no_symbols -o "$WORK/merged/$slice/libzerojdk.a" "${libs[@]}"
+}
+
+package() {
+  local inc="$WORK/merged/include" b="$WORK/build/ios"
+  rm -rf "${inc:?}" && mkdir -p "$inc"
+  # jni.h and the platform jni_md.h, from the build's own include image.
+  cp "$WORK/src/jdk/src/java.base/share/native/include/jni.h" "$inc/"
+  cp "$WORK/src/jdk/src/java.base/unix/native/include/jni_md.h" "$inc/"
+  rm -rf "${OUT:?}" && mkdir -p "$OUT"
+  xcodebuild -create-xcframework \
+    -library "$WORK/merged/ios/libzerojdk.a" -headers "$inc" \
+    -library "$WORK/merged/ios-sim/libzerojdk.a" -headers "$inc" \
+    -output "$OUT/ZeroJDK.xcframework" >/dev/null
+  # jlink runs on the build-machine JDK of the same version, over the device build's jmods (the
+  # class files are the same for both slices; the image carries no native code: lib/modules only).
+  "$b/buildjdk/jdk/bin/jlink" --module-path "$b/images/jmods" --add-modules "$MODULES" \
+    --compress=zip-9 --strip-debug --no-header-files --no-man-pages \
+    --output "$OUT/jdk-runtime"
+  # The app links natives statically: drop any per-platform dylib jlink copied with the modules.
+  find "$OUT/jdk-runtime" \( -name '*.dylib' -o -path '*/bin/*' \) -exec rm -rf {} + 2>/dev/null || true
+  echo "$JDK_REV" > "$OUT/jdk-runtime/SOURCE"
+}
+
+# Checks the output is what the app expects: right platforms, arm64 only, the JNI entry point,
+# and a modules image. Exits non-zero on the first problem.
+verify() {
+  local x="$OUT/ZeroJDK.xcframework" d s
+  [ -f "$x/Info.plist" ] || die "no $x"
+  d=$(find "$x" -path '*ios-arm64/libzerojdk.a' | head -1)
+  s=$(find "$x" -path '*ios-arm64-simulator/libzerojdk.a' | head -1)
+  [ -n "$d" ] && [ -n "$s" ] || die "xcframework lacks the ios-arm64 or ios-arm64-simulator slice"
+  for pair in "$d:2" "$s:7"; do  # LC_BUILD_VERSION platform: 2 = iOS, 7 = iOS simulator
+    local a=${pair%:*} want=${pair#*:} plats
+    [ "$(xcrun lipo -archs "$a")" = arm64 ] || die "$a is not arm64-only"
+    plats=$(xcrun otool -l "$a" | awk '/LC_BUILD_VERSION/{f=1} f&&/platform/{print $2; f=0}' | sort -u | tr '\n' ' ')
+    [ "$plats" = "$want " ] || die "$a has LC_BUILD_VERSION platforms '$plats', want $want"
+    xcrun nm -gU "$a" 2>/dev/null | grep -q ' _JNI_CreateJavaVM$' || die "$a does not define JNI_CreateJavaVM"
+  done
+  [ -f "$OUT/jdk-runtime/lib/modules" ] || die "no jlinked modules image"
+  log "verified: $(du -sh "$d" | cut -f1) device, $(du -sh "$s" | cut -f1) simulator, modules $(du -sh "$OUT/jdk-runtime/lib/modules" | cut -f1)"
+}
+
+if [ "${1:-}" = --verify ]; then verify; exit 0; fi
+if [ "$(cat "$STAMP" 2>/dev/null)" = "$LOCK_SHA" ]; then verify; log "cache matches jdk-ios.lock"; exit 0; fi
+
+BOOT_JDK="${BOOT_JDK:-$(brew --prefix openjdk@27 2>/dev/null)/libexec/openjdk.jdk/Contents/Home}"
+[ -x "$BOOT_JDK/bin/java" ] || die "no boot JDK at $BOOT_JDK (set BOOT_JDK, or brew install openjdk@27)"
+command -v autoconf >/dev/null || die "autoconf missing (brew install autoconf)"
+
+mkdir -p "$WORK/dl" "$WORK/logs"
+fetch "$JDK_REPO/archive/$JDK_REV.tar.gz" "$JDK_SHA" "$WORK/dl/jdk-$JDK_REV.tar.gz"
+fetch "$FFI_REPO/releases/download/$FFI_TAG/libffi-${FFI_TAG#v}.tar.gz" "$FFI_SHA" "$WORK/dl/libffi-${FFI_TAG#v}.tar.gz"
+unpack "$WORK/dl/jdk-$JDK_REV.tar.gz" "$WORK/src/jdk"
+unpack "$WORK/dl/libffi-${FFI_TAG#v}.tar.gz" "$WORK/src/libffi"
+
+# configure insists on CUPS headers even for a headless build; the iOS SDKs have none, so the
+# macOS SDK's are used (headers only: nothing headless compiles against them, nothing links).
+if [ ! -f "$WORK/cups-include/cups/cups.h" ]; then
+  mkdir -p "$WORK/cups-include" && cp -R "$(xcrun --sdk macosx --show-sdk-path)/usr/include/cups" "$WORK/cups-include/"
+fi
+
+for slice in ios ios-sim; do
+  log "building $slice (log: $WORK/logs/jdk-$slice.log)"
+  build_ffi "$slice"
+  build_jdk "$slice"
+  merge_slice "$slice"
+done
+package
+verify
+echo "$LOCK_SHA" > "$STAMP"
+log "done: $OUT"

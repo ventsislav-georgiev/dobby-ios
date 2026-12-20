@@ -42,3 +42,7 @@ Vendor/
 
 # Python bytecode left by Tests/run-checks.sh helpers
 __pycache__/
+
+# #981: OpenJDK Zero for iOS (ZeroJDK.xcframework, jlinked runtime), built from the sources pinned
+# in jdk-ios.lock by scripts/build-jdk-ios.sh. Build output only, never committed.
+jdk-ios/
