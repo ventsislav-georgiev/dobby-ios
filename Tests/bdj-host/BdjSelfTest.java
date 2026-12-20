@@ -57,6 +57,15 @@ public final class BdjSelfTest {
         store.mkdirs();
         java.io.File outside = new java.io.File(scratch, "outside.txt");
         java.nio.file.Files.write(outside.toPath(), "outside".getBytes("UTF-8"));
+        // links made before the run, as disc code may not make one: a symbolic link and a hard link to the outside file
+        java.nio.file.Path sl = new java.io.File(store, "escape-link").toPath(), hl = new java.io.File(store, "escape-hardlink").toPath();
+        new java.io.File(scratch, "escape-rmdir").mkdirs(); // a directory beside the store, for the removal case
+        java.nio.file.Files.deleteIfExists(sl);
+        java.nio.file.Files.deleteIfExists(hl);
+        java.nio.file.Files.createSymbolicLink(sl, outside.toPath());
+        java.nio.file.Files.createLink(hl, outside.toPath());
+        // the app loads the outside file into the toolkit's per-process image cache first: disc code must not get it
+        check(java.awt.Toolkit.getDefaultToolkit().getImage(outside.getPath()) != null, "sandbox: the host caches an image");
         org.videolan.XletSandbox.confine(new String[] {store.getPath()}, new String[] {bdj.getPath()});
         int port = Integer.parseInt(System.getProperty("dobby.test.port", "0"));
         check(port > 0, "sandbox: the harness listens on a loopback port");

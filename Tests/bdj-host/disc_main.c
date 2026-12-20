@@ -75,6 +75,8 @@ int main(int argc, char **argv) {
     if (!of || fputs("outside\n", of) < 0 || fclose(of)) { printf("FAIL outside file\n"); return 1; }
     /* links made before the run, as disc code may not make one: a symbolic link and a hard link to the outside file */
     char lk[1100];
+    snprintf(lk, sizeof lk, "%s/escape-rmdir", dirname(sdir)); /* a directory beside the store, for the removal case */
+    mkdir(lk, 0755);
     snprintf(lk, sizeof lk, "%s/escape-link", argv[3]);
     unlink(lk);
     if (symlink(outside, lk)) { printf("FAIL symbolic link setup\n"); return 1; }

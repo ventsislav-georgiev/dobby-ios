@@ -338,11 +338,11 @@ static const struct mutator {
     NIO(fchmodat0, "(IJII)V", h_fchmodat0, o_fchmodat0),
     NIO(utimensat0, "(IJJJI)V", h_utimensat0, o_utimensat0),
 #undef NIO
-#define BSD(n, s, h, o) {"sun/nio/fs/BsdNativeDispatcher", #n, s, "libnio.dylib", "Java_sun_nio_fs_BsdNativeDispatcher_" #n, (void *)h, &o}
-    BSD(clonefile0, "(JJI)I", h_clonefile0, o_clonefile0),
-    BSD(setattrlist0, "(JIJJJJ)V", h_setattrlist0, o_setattrlist0),
-    BSD(fsetattrlist0, "(IIJJJJ)V", h_fsetattrlist0, o_fsetattrlist0),
-#undef BSD
+#define BSDN(n, s, h, o) {"sun/nio/fs/BsdNativeDispatcher", #n, s, "libnio.dylib", "Java_sun_nio_fs_BsdNativeDispatcher_" #n, (void *)h, &o}
+    BSDN(clonefile0, "(JJI)I", h_clonefile0, o_clonefile0),
+    BSDN(setattrlist0, "(JIJJJJ)V", h_setattrlist0, o_setattrlist0),
+    BSDN(fsetattrlist0, "(IIJJJJ)V", h_fsetattrlist0, o_fsetattrlist0),
+#undef BSDN
 };
 
 /* the JDK's native: the app's own symbols (iOS links the JDK in), else java.home/lib/<lib> (the Mac run) */
