@@ -107,6 +107,13 @@ enum DiscReaderCheck {
         let d = BDMV.Playlist(number: 13, items: [.init(clip: "00013", stc: 0, inTime: 0, outTime: 500)], marks: [], ticks: 500,
                               streams: .init(video: [], audio: [.init(pid: 1, coding: 0x81, lang: "eng")], subs: []))
         check(BDMV.rankTitles([a, d, d]).main?.number == 10, "only playlists within 90% of the longest are in the pool")
+        // Chapters: a mark outside its item's in/out and a mark at the very end are not chapters.
+        let e2 = BDMV.Playlist(number: 14, items: [.init(clip: "00014", stc: 0, inTime: 45000, outTime: 450_000)],
+                               marks: [.init(item: 0, time: 90000), .init(item: 0, time: 9000), .init(item: 0, time: 450_000), .init(item: 3, time: 90000)],
+                               ticks: 405_000, streams: .init())
+        check(BDMV.chapters(e2) == [0, 1000], "chapters skip marks outside the item and at the end (\(BDMV.chapters(e2)))")
+        let ci = BDMV.ClipInfo(firstStcId: 1, stcs: [.init(start: 10, end: 20), .init(start: 30, end: 40)])
+        check(ci.stc(1)?.start == 10 && ci.stc(2)?.start == 30 && ci.stc(0) == nil, "CLPI STC ids count from the clip's offset id")
     }
 
     static func udfImage(_ name: String, _ img: Data, _ fx: Fixture, _ files: [String: [UInt8]]) async {
@@ -148,7 +155,7 @@ enum DiscReaderCheck {
         guard let disc = FolderDisc(files: map, makeSource: { urls in
             volumeURLs = urls
             // Volume k holds the file whose URL is urls[k]: the map's own bytes, by its path.
-            return MemorySource(volumes: urls.map { Data(files[String($0.path.dropFirst(3))]!) })
+            return MemorySource(volumes: urls.map { Data(files[String($0.path.dropFirst(3))] ?? []) })
         }) else { return check(false, "folder: a map with BDMV/index.bdmv opens") }
         check(volumeURLs.count == files.count, "folder: only web links with a size under the root are volumes (\(volumeURLs.count))")
         check(disc.paths == disc.paths.sorted() && disc.paths.allSatisfy { $0 == $0.uppercased() && !$0.hasPrefix("DISC") }, "folder: paths from the root, upper-cased, in order")
