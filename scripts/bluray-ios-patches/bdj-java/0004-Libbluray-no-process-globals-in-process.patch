@@ -1,0 +1,23 @@
+--- a/java/org/videolan/Libbluray.java
++++ b/java/org/videolan/Libbluray.java
+@@ -177,6 +177,12 @@
+             " (" + System.getProperty("java.vm.version", "?") + ")" +
+             " from '" + System.getProperty("java.home", "?") + "'");
+ 
++        /* In process on ART (the patches/0002 property) nothing process-wide is installed: System.setProperties
++         * copies on ART and drops the defaults this hook chains to (the property itself among them), and the
++         * socket factories are set once per process, so the host app could never open a socket again. */
++        if (Boolean.getBoolean("org.videolan.bdj.nosecuritymanager")) {
++            System.err.println("in-process: system properties and socket factories not hooked");
++        } else {
+         /* hook system properties (provide Xlet-specific user.dir) */
+         try {
+             hookProperties();
+@@ -190,6 +196,7 @@
+         } catch (Throwable t) {
+             System.err.println("Hooking socket factory failed: " + t + "\n" + Logger.dumpStack(t));
+         }
++        }
+ 
+         /* enable filesystem hooks */
+         java.io.BDFileSystem.setBooted();

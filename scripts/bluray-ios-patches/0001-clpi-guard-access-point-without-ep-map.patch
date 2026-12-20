@@ -1,0 +1,30 @@
+From: Dobby <ventsislav-georgiev@users.noreply.github.com>
+Subject: [PATCH] clpi: guard clpi_access_point() against a clip without an EP map
+
+A clip info file whose CPI carries no EP map (num_stream_pid == 0) leaves
+cpi->entry NULL. clpi_lookup_spn() already returns early in that case, but
+clpi_access_point() dereferences cpi->entry[0] unconditionally, so the first
+navigation command that asks for an access point (for example a menu button
+press handled through bd_user_input()) crashes the process with a NULL read.
+Return the first packet of the clip, like the "before the first entry" path.
+
+Why Dobby carries it: libbluray parses untrusted disc data in the app process;
+this keeps a malformed or synthetic clip info from killing playback.
+Upstream-ready: applies to libbluray 1.5.0 with `patch -p1`.
+Host repro: native/libbluray/spike/run.sh (case no-ep-map).
+
+--- a/src/libbluray/bdnav/clpi_parse.c
++++ b/src/libbluray/bdnav/clpi_parse.c
+@@ -551,6 +551,12 @@
+     uint32_t coarse_spn, spn;
+     int start, end;
+     int ref;
++
++    if (cpi->num_stream_pid < 1 || !cpi->entry) {
++        // No EP map: no access point is known, so start the clip from its first packet
++        *time = 0;
++        return 0;
++    }
+ 
+     // Assumes that there is only one pid of interest
+     entry = &cpi->entry[0];

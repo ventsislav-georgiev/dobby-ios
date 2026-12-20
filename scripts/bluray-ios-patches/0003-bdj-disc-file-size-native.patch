@@ -1,0 +1,66 @@
+From: Dobby <ventsislav-georgiev@users.noreply.github.com>
+Subject: [PATCH] bdj: Libbluray.bdRomFileSizeN, the size of a disc file without reading its data
+
+The BD-J layer keys its kept per-disc file copy on the names and sizes of the files under BDMV/JAR
+(research/bdj/patches/0007, VFSCache.discKey). The size comes from the file entry (seek to the end),
+so no file data is read.
+
+--- a/src/libbluray/bdj/native/org_videolan_Libbluray.c
++++ b/src/libbluray/bdj/native/org_videolan_Libbluray.c
+@@ -400,6 +400,27 @@
+     }
+ 
+     return result;
++}
++
++/* Dobby (patch 0003): the size of a disc file from its directory entry, without reading its data; -1 when absent */
++JNIEXPORT jlong JNICALL Java_org_videolan_Libbluray_bdRomFileSizeN(JNIEnv * env,
++                                                                   jclass cls, jlong np, jstring jrel_path) {
++
++    BLURAY *bd = (BLURAY*)(intptr_t)np;
++    BD_DISC *disc = bdpriv_get_disc(bd);
++    int64_t size = -1;
++
++    const char *rel_path = (*env)->GetStringUTFChars(env, jrel_path, NULL);
++    if (!rel_path) {
++        return -1;
++    }
++    BD_FILE_H *fp = disc_open_path(disc, rel_path);
++    if (fp) {
++        size = file_size(fp);
++        file_close(fp);
++    }
++    (*env)->ReleaseStringUTFChars(env, jrel_path, rel_path);
++    return (jlong)size;
+ }
+ 
+ JNIEXPORT jobjectArray JNICALL Java_org_videolan_Libbluray_listBdFilesN(JNIEnv * env,
+@@ -726,6 +747,11 @@
+         VC(Java_org_videolan_Libbluray_listBdFilesN),
+     },
+     {
++        CC("bdRomFileSizeN"),
++        CC("(JLjava/lang/String;)J"),
++        VC(Java_org_videolan_Libbluray_bdRomFileSizeN),
++    },
++    {
+         CC("getBdjoN"),
+         CC("(JLjava/lang/String;)Lorg/videolan/bdjo/Bdjo;"),
+         VC(Java_org_videolan_Libbluray_getBdjoN),
+--- a/src/libbluray/bdj/native/org_videolan_Libbluray.h
++++ b/src/libbluray/bdj/native/org_videolan_Libbluray.h
+@@ -227,6 +227,14 @@
+  */
+ JNIEXPORT jint JNICALL Java_org_videolan_Libbluray_cacheBdRomFileN
+ (JNIEnv *, jclass, jlong, jstring, jstring);
++
++/*
++ * Class:     org_videolan_Libbluray
++ * Method:    bdRomFileSizeN
++ * Signature: (JLjava/lang/String;)J
++ */
++JNIEXPORT jlong JNICALL Java_org_videolan_Libbluray_bdRomFileSizeN
++(JNIEnv *, jclass, jlong, jstring);
+ 
+ /*
+  * Class:     org_videolan_Libbluray

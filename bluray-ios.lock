@@ -8,3 +8,9 @@ bluray_sha256=f676408e91a5d321abf8b8d4dfdae36205c297dab5c54c3ec519639025f474a2
 bluray_version=1.5.0
 # Lowest iOS the framework is built for (the project's deploymentTarget floor).
 ios_min=16.0
+# Apache Ant for libbluray's BD-J jar build (#982). Binary release; the sha256 below was taken from
+# a download whose sha512 matched the .sha512 Apache publishes next to it.
+ant_url=https://archive.apache.org/dist/ant/binaries/apache-ant-1.10.15-bin.tar.gz
+ant_sha256=71334d7e5d98cfe53d6c429a648a5021137a967378667306c5f613dff5180506
+# Major version of the JDK whose javac builds the jar (javac 18+ builds it as Java 8 class files).
+jdk_major=21

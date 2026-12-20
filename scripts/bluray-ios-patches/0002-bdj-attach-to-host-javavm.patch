@@ -1,0 +1,212 @@
+--- a/src/libbluray/bdj/bdj.c
++++ b/src/libbluray/bdj/bdj.c
+@@ -25,6 +25,7 @@
+ #include "bdj.h"
+ 
+ #include "native/register_native.h"
++#include "native/util.h"
+ 
+ #include "file/file.h"
+ #include "file/dirs.h"
+@@ -722,7 +723,7 @@
+                        const char *class_name, const char *method_name, const char *method_sig)
+ {
+     *method_id = NULL;
+-    *cls = (*env)->FindClass(env, class_name);
++    *cls = bdj_find_class(env, class_name);
+     if (!*cls) {
+         (*env)->ExceptionDescribe(env);
+         BD_DEBUG(DBG_BDJ | DBG_CRIT, "Failed to locate class %s\n", class_name);
+@@ -789,6 +790,11 @@
+ 
+ int bdj_jvm_available(BDJ_CONFIG *storage)
+ {
++    /* Dobby (patch 0002): the host's VM runs the layer it loaded itself: no libjvm, no jar */
++    if (bdj_host_vm()) {
++        return BDJ_CHECK_OK;
++    }
++
+     const char *java_home = NULL;
+     void* jvm_lib = _load_jvm(&java_home, storage->java_home);
+     if (!jvm_lib) {
+@@ -1024,6 +1030,33 @@
+                  const char *bdj_disc_id, BDJ_CONFIG *cfg)
+ {
+     BD_DEBUG(DBG_BDJ, "bdj_open()\n");
++
++    /* Dobby (patch 0002): attach to the host's VM; its class loader already holds the Java layer */
++    JavaVM *host = bdj_host_vm();
++    if (host) {
++        JNIEnv *henv = NULL;
++        int hattach = 0;
++        BDJAVA *hbdj = calloc(1, sizeof(BDJAVA));
++        if (!hbdj) {
++            return NULL;
++        }
++        if ((*host)->GetEnv(host, (void**)&henv, JNI_VERSION_1_4) != JNI_OK) {
++            if ((*host)->AttachCurrentThread(host, (void**)&henv, NULL) != JNI_OK) {
++                X_FREE(hbdj);
++                return NULL;
++            }
++            hattach = 1;
++        }
++        hbdj->jvm = host;
++        if (!_bdj_init(henv, bd, path, bdj_disc_id, cfg)) {
++            bdj_close(hbdj);
++            hbdj = NULL;
++        }
++        if (hattach) {
++            (*host)->DetachCurrentThread(host);
++        }
++        return hbdj;
++    }
+ 
+     if (!_find_libbluray_jar(cfg)) {
+         BD_DEBUG(DBG_BDJ | DBG_CRIT, "BD-J start failed: " BDJ_JARFILE " not found.\n");
+--- a/src/libbluray/bdj/native/register_native.c	2026-07-17 12:55:51
++++ b/src/libbluray/bdj/native/register_native.c	2026-12-13 17:20:37
+@@ -22,6 +22,7 @@
+ #endif
+ 
+ #include "register_native.h"
++#include "util.h"
+ 
+ #include "util/logging.h"
+ 
+@@ -35,7 +36,7 @@
+ 
+     (*env)->ExceptionClear(env);
+ 
+-    cls = (*env)->FindClass(env, class_name);
++    cls = bdj_find_class(env, class_name);
+ 
+     if (!cls) {
+         BD_DEBUG(DBG_BDJ | DBG_CRIT, "Failed to locate class %s\n", class_name);
+@@ -67,7 +68,7 @@
+ 
+     (*env)->ExceptionClear(env);
+ 
+-    cls = (*env)->FindClass(env, class_name);
++    cls = bdj_find_class(env, class_name);
+ 
+     if (!cls) {
+         BD_DEBUG(DBG_BDJ | DBG_CRIT, "Failed to locate class %s\n", class_name);
+--- a/src/libbluray/bdj/native/util.c	2026-07-17 12:55:51
++++ b/src/libbluray/bdj/native/util.c	2026-12-13 17:21:00
+@@ -35,7 +35,7 @@
+     jmethodID obj_constructor;
+     jobject obj;
+ 
+-    obj_class = (*env)->FindClass(env, name);
++    obj_class = bdj_find_class(env, name);
+     if (!obj_class) {
+         BD_DEBUG(DBG_BDJ | DBG_CRIT, "Class %s not found\n", name);
+         return NULL;
+@@ -63,7 +63,7 @@
+     jobjectArray arr;
+     jclass arr_class;
+ 
+-    arr_class = (*env)->FindClass(env, name);
++    arr_class = bdj_find_class(env, name);
+     if (!arr_class) {
+         BD_DEBUG(DBG_BDJ | DBG_CRIT, "Class %s not found\n", name);
+         return NULL;
+@@ -75,4 +75,62 @@
+     }
+ 
+     return arr;
++}
++
++/*
++ * Dobby (patch 0002): host JavaVM and class loader
++ */
++
++static JavaVM   *host_vm;
++static jobject   host_loader;      /* JNI global ref owned by the caller of bd_set_bdj_host_vm() */
++static jmethodID host_load_class;
++
++BD_PUBLIC void bd_set_bdj_host_vm(void *vm, void *loader)
++{
++    host_vm = (JavaVM *)vm;
++    host_loader = (jobject)loader;
++    host_load_class = NULL;
++}
++
++JavaVM *bdj_host_vm(void)
++{
++    return host_vm;
++}
++
++jclass bdj_find_class(JNIEnv* env, const char* name)
++{
++    if (!host_vm || !host_loader) {
++        return (*env)->FindClass(env, name);
++    }
++
++    if (!host_load_class) {
++        jclass loader_class = (*env)->FindClass(env, "java/lang/ClassLoader");
++        if (!loader_class) {
++            return NULL;
++        }
++        host_load_class = (*env)->GetMethodID(env, loader_class, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
++        (*env)->DeleteLocalRef(env, loader_class);
++        if (!host_load_class) {
++            return NULL;
++        }
++    }
++
++    char dotted[256];
++    size_t i;
++    for (i = 0; name[i] && i < sizeof(dotted) - 1; i++) {
++        dotted[i] = name[i] == '/' ? '.' : name[i];
++    }
++    dotted[i] = 0;
++
++    jstring jname = (*env)->NewStringUTF(env, dotted);
++    if (!jname) {
++        return NULL;
++    }
++    jclass cls = (jclass)(*env)->CallObjectMethod(env, host_loader, host_load_class, jname);
++    (*env)->DeleteLocalRef(env, jname);
++    if ((*env)->ExceptionCheck(env)) {
++        /* ClassNotFoundException: report it the way FindClass does (NULL, exception pending) */
++        return NULL;
++    }
++    return cls;
+ }
+--- a/src/libbluray/bdj/native/util.h	2026-07-17 12:55:51
++++ b/src/libbluray/bdj/native/util.h	2026-12-13 17:21:52
+@@ -30,4 +30,13 @@
+ // makes an array for the specified class name, all elements are initialized to null
+ BD_PRIVATE jobjectArray bdj_make_array(JNIEnv* env, const char* name, int count);
+ 
++// Dobby (patch 0002): BD-J on a JavaVM the host already runs (Android ART, no libjvm, no jar on disk).
++// Set with bd_set_bdj_host_vm() (bluray.h); NULL while unset (upstream behaviour).
++BD_PUBLIC void bd_set_bdj_host_vm(void *vm, void *loader); /* declared in bluray.h */
++BD_PRIVATE JavaVM *bdj_host_vm(void);
++
++// FindClass, or loadClass on the host's class loader when one is set: classes of a layer loaded by an app
++// class loader are not visible to FindClass on threads the app did not start from Java.
++BD_PRIVATE jclass bdj_find_class(JNIEnv* env, const char* name);
++
+ #endif
+--- a/src/libbluray/bluray.h
++++ b/src/libbluray/bluray.h
+@@ -1289,6 +1289,17 @@
+  */
+ BD_PUBLIC struct bd_file_s *bd_open_file_dec(BLURAY *bd, const char *path);
+ 
++/**
++ * Dobby (patch 0002): run BD-J on a Java VM the host already runs (Android ART).
++ * No libjvm is loaded and no libbluray jar is searched: the host has loaded libbluray's Java layer itself, and the
++ * classes BD-J needs are loaded through loader (java.lang.ClassLoader.loadClass) instead of FindClass.
++ * Process-wide; call before bd_play(). vm NULL restores the upstream behaviour.
++ *
++ * @param vm      JavaVM*
++ * @param loader  JNI global reference to the java.lang.ClassLoader holding the layer (owned by the caller)
++ */
++BD_PUBLIC void bd_set_bdj_host_vm(void *vm, void *loader);
++
+ #ifdef __cplusplus
+ }
+ #endif
