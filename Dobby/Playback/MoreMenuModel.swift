@@ -6,7 +6,9 @@ import Foundation
 
 /// The More menu's rows, top to bottom. Speed and Info are Mac rows (owner ruling 2026-11-02);
 /// Pause on OK is Android's one row on every lane (refreshMoreMenuItems :9254-9287).
-enum MoreMenuRow: CaseIterable { case speed, info, pauseOnOk }
+/// #977: Chapters lists the playing file's chapters (a disc playlist's marks, a file's own) and seeks to the one
+/// picked; it is shown only when there are any (`MoreMenuState.rows`).
+enum MoreMenuRow: CaseIterable { case speed, chapters, info, pauseOnOk }
 
 struct MoreMenuState {
     /// Saved on this machine, as Android keeps it in its own prefs (stretch_memory/pause_on_ok).
@@ -53,8 +55,13 @@ struct MoreMenuState {
     /// The user chose the play state (Android togglePlay :7200): the pause is no longer OK's.
     mutating func cancelPausedByOk() { pausedByOk = false }
 
-    mutating func move(_ delta: Int) {
-        let n = MoreMenuRow.allCases.count
+    /// The rows on show: Chapters only for a play that has chapters.
+    static func rows(hasChapters: Bool) -> [MoreMenuRow] {
+        MoreMenuRow.allCases.filter { $0 != .chapters || hasChapters }
+    }
+
+    mutating func move(_ delta: Int, count: Int = MoreMenuRow.allCases.count) {
+        let n = max(1, count)
         focus = ((focus + delta) % n + n) % n
     }
 }

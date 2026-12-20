@@ -73,6 +73,19 @@ final class WebBridge: NSObject {
         }
     }
 
+    /// #977 P3: read the disc's titles off the main thread, then hand the answer to the page's callback.
+    @MainActor
+    private func answerDiscTitles(_ req: DiscPlay.Request, callback: Any?) {
+        let headers = ["User-Agent": AppConfig.streamUserAgent]
+        let name = callback as? String
+        Task { [weak self] in
+            let answer = await DiscTitlesBridge.answer(req) { HTTPRangeSource(urls: $0, headers: headers) }
+            NSLog("%@", "Dobby disc titles count=\(answer.titles.count)\(answer.error.map { " error=\($0)" } ?? "")")
+            guard let js = DiscTitlesBridge.script(callback: name, answer: answer) else { return }
+            await MainActor.run { self?.callJS(js) }
+        }
+    }
+
     /// Evaluate a JS expression in the web app (native → web callback).
     func callJS(_ js: String) {
         guard let webView else { return }
@@ -169,6 +182,13 @@ extension WebBridge: WKScriptMessageHandler {
                let ms = (dict["ms"] as? NSNumber)?.intValue {
                 playback.setSubtitleOffset(ref: ref, ms: ms)
             }
+        case "discTitles":
+            // #977 P3: the disc chooser's titles, from the main frame only, answered into a callback of the page's form.
+            guard mainFrame, let p = payload as? [String: Any], DiscTitlesBridge.callbackOK(p["cb"]) else { return }
+            answerDiscTitles(DiscTitlesBridge.imageRequest(p["arg"]), callback: p["cb"])
+        case "discFolderTitles":
+            guard mainFrame, let p = payload as? [String: Any], DiscTitlesBridge.callbackOK(p["cb"]) else { return }
+            answerDiscTitles(DiscTitlesBridge.folderRequest(p["arg"]), callback: p["cb"])
         case "stop":
             playback.stop()
         case "remoteCommand":

@@ -317,6 +317,8 @@ enum BDMV {
         let durationMs: Int
         let audioLangs: [String]
         let subLangs: [String]
+        /// The playlist's STN streams (PIDs and languages), for the concat script's stream declarations.
+        var streams = Streams()
     }
 
     enum Mode: Equatable { case main, title(Int), largest }
@@ -352,6 +354,6 @@ enum BDMV {
         }
         let l = langs(main.streams)
         return Plan(playlist: main.number, clips: clips, cuts: cuts, chapters: chapters(main), durationMs: durationMs(main),
-                    audioLangs: l.audio, subLangs: l.sub)
+                    audioLangs: l.audio, subLangs: l.sub, streams: main.streams)
     }
 }

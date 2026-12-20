@@ -248,8 +248,26 @@ final class DiscRangeServer: @unchecked Sendable {
 enum DiscConcat {
     static func seconds(_ s: Double) -> String { String(format: "%.6f", s) }
 
-    static func script(_ cuts: [BDMV.Plan.Cut], urls: [String: URL]) -> String? {
+    /// P3: `streams` declares the output tracks by PID (`exact_stream_id`, the TS stream id) in STN order, each audio
+    /// and subtitle one with its STN language (`stream_meta language`), as Linux names mpv's tracks (apply_disc_langs):
+    /// an m2ts carries none, and the page's language preference and the track sheets read the track's language. Only
+    /// when the STN has a video PID: a declared list drops every other stream, so no list without the picture. A PID
+    /// the clip lacks becomes a stream of unknown type the player leaves out. `chapters` (ms into the playlist) become
+    /// `chapter` entries, which the player lists as its chapters; each ends at the next or at `durationMs`.
+    static func script(_ cuts: [BDMV.Plan.Cut], urls: [String: URL], streams: BDMV.Streams = .init(),
+                       chapters: [Int] = [], durationMs: Int = 0) -> String? {
         var lines = ["ffconcat version 1.0"]
+        if !streams.video.isEmpty {
+            for pid in streams.video { lines += ["stream", "exact_stream_id \(pid)"] }
+            for s in streams.audio + streams.subs {
+                lines += ["stream", "exact_stream_id \(s.pid)"]
+                if s.lang != "und" { lines.append("stream_meta language \(s.lang)") }
+            }
+        }
+        for (i, start) in chapters.enumerated() {
+            let end = i + 1 < chapters.count ? chapters[i + 1] : durationMs
+            if end > start { lines.append("chapter \(i) \(seconds(Double(start) / 1000)) \(seconds(Double(end) / 1000))") }
+        }
         for c in cuts {
             guard let u = urls[c.clip] else { return nil }
             lines.append("file '\(u.absoluteString.replacingOccurrences(of: "'", with: "'\\''"))'")

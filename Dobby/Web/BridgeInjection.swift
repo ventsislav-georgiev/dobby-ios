@@ -24,6 +24,14 @@ enum BridgeInjection {
     static let remotePlayer = false
     #endif
 
+    /// #977: iPhone and iPad play a Blu-ray image or folder (Dobby/Disc); the page's disc gates open on it. The Mac
+    /// build shares the code but has not been proven on a disc, so its page keeps the gates shut.
+    #if os(iOS)
+    static let discImages = true
+    #else
+    static let discImages = false
+    #endif
+
     /// #646: the core package is arm64 only (CoreBridge), so the x86_64 half of the universal Mac app has no core
     /// and the page shows its needs-Pi screen.
     #if arch(arm64)
@@ -111,6 +119,11 @@ enum BridgeInjection {
             // #639: this build answers /api/smarttube/* itself (dobby-api://smarttube, the in-process core).
             ytCore: \(ytCore ? "true" : "false"),
             setPiEnabled: function () {},
+            // #977: Blu-ray images and folders play on the device (Dobby/Disc), and the page's disc chooser asks
+            // for the titles; the answer comes back into the named callback (WebBridge, DiscTitlesBridge).
+            discImages: \(discImages ? "true" : "false"),
+            discTitles: function (isoUrl, cb) { post('discTitles', { arg: String(isoUrl), cb: String(cb) }); },
+            discFolderTitles: function (filesJson, cb) { post('discFolderTitles', { arg: String(filesJson), cb: String(cb) }); },
             playNative: function (json) { post('playNative', json); },
             attachSubtitle: function (json) { post('attachSubtitle', json); },
             setSubtitleCatalog: function (json) { post('setSubtitleCatalog', json); },

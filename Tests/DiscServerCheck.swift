@@ -40,6 +40,8 @@ enum DiscServerCheck {
         await fileReads()
         await responses()
         await endToEnd()
+        concatStreams()
+        await titlesBridge()
         if failures > 0 {
             FileHandle.standardError.write(Data("DiscServerCheck: \(failures) failure(s)\n".utf8))
             exit(1)
@@ -206,6 +208,13 @@ enum DiscServerCheck {
         let links = script.split(separator: "\n").filter { $0.hasPrefix("file '") }.map { URL(string: String($0.dropFirst(6).dropLast()))! }
         check(!links.isEmpty, "the script names clip URLs")
         let disc = try! await UDFImage.open(src)
+        // P3: the main title's STN streams and chapters are in the script (DiscPlay.prepare passes the plan's).
+        let plan = try! await BDMV.plan(disc, mode: .main)
+        let declared = script.split(separator: "\n").filter { !$0.hasPrefix("file ") && !$0.hasPrefix("inpoint") && !$0.hasPrefix("outpoint") && !$0.hasPrefix("duration") }
+        check(!plan.streams.video.isEmpty && script.contains("exact_stream_id \(plan.streams.video[0])\n")
+              && declared.filter { $0.hasPrefix("chapter ") }.count == plan.chapters.count
+              && declared.filter { $0 == "stream" }.count == plan.streams.video.count + plan.streams.audio.count + plan.streams.subs.count,
+              "the prepared script declares the plan's streams and chapters: \(declared)")
         for link in Set(links) {
             let clip = link.lastPathComponent.uppercased()
             let f = try! await disc.file("BDMV/STREAM/\(clip)")!
@@ -233,5 +242,82 @@ enum DiscServerCheck {
         do { _ = try await DiscPlay.prepare(none, server: server, folder: folder, makeSource: { _ in src }) } catch { threw = (error as? DiscError)?.reason == "folder-no-index" }
         check(threw, "a folder without BDMV/index.bdmv is folder-no-index")
         check(DiscPlay.errorCode == "ISO_UNSUPPORTED", "the end report's code is the one the page handles")
+    }
+
+    // MARK: P3
+
+    static func concatStreams() {
+        let u = ["00001": URL(string: "http://127.0.0.1:9/p/00001.m2ts")!]
+        let cut = [BDMV.Plan.Cut(clip: "00001", inSeconds: 1, outSeconds: 3)]
+        var st = BDMV.Streams()
+        st.video = [0x1011]
+        st.audio = [.init(pid: 0x1101, coding: 0x81, lang: "deu"), .init(pid: 0x1100, coding: 0x83, lang: "eng")]
+        st.subs = [.init(pid: 0x1200, coding: 0x90, lang: "und"), .init(pid: 0x1201, coding: 0x90, lang: "fra")]
+        let want = """
+        ffconcat version 1.0
+        stream
+        exact_stream_id 4113
+        stream
+        exact_stream_id 4353
+        stream_meta language deu
+        stream
+        exact_stream_id 4352
+        stream_meta language eng
+        stream
+        exact_stream_id 4608
+        stream
+        exact_stream_id 4609
+        stream_meta language fra
+        chapter 0 0.000000 1.500000
+        chapter 1 1.500000 2.000000
+        file 'http://127.0.0.1:9/p/00001.m2ts'
+        inpoint 1.000000
+        outpoint 3.000000
+        duration 2.000000
+
+        """
+        let got = DiscConcat.script(cut, urls: u, streams: st, chapters: [0, 1500, 2000], durationMs: 2000)
+        check(got == want, "concat with streams (STN order, und without a language) and chapters (one of no length left out):\n\(got ?? "nil")")
+        var noVideo = st
+        noVideo.video = []
+        let nv = DiscConcat.script(cut, urls: u, streams: noVideo) ?? ""
+        check(!nv.contains("stream") && nv.contains("file '"), "no STN video: no stream list, every stream of the clip plays")
+    }
+
+    static func titlesBridge() async {
+        for ok in ["window._discTitlesCallbacks.d1", "window._discTitlesCallbacks.d123456789"] {
+            check(DiscTitlesBridge.callbackOK(ok), "callback \(ok) is the page's form")
+        }
+        for bad: Any? in [nil, 7, "", "window._discTitlesCallbacks.d", "window._discTitlesCallbacks.d1234567890",
+                          "window._discTitlesCallbacks.d1;alert(1)", "alert(1)//window._discTitlesCallbacks.d1",
+                          "window._discTitlesCallbacks.x1", "window.other.d1", "window._discTitlesCallbacks.d1\n"] {
+            check(!DiscTitlesBridge.callbackOK(bad), "callback \(String(describing: bad)) is refused")
+        }
+        let a = BDMV.TitlesAnswer(titles: [.init(playlist: 800, durationMs: 5000, chapters: 2, clips: 1, main: true)],
+                                  hdmvMenu: false, bdj: false, error: nil)
+        let js = DiscTitlesBridge.script(callback: "window._discTitlesCallbacks.d4", answer: a) ?? ""
+        check(js.hasPrefix("typeof window._discTitlesCallbacks.d4 === 'function' && window._discTitlesCallbacks.d4(\"")
+              && js.hasSuffix("\");"), "the answer goes to the callback as one string argument: \(js)")
+        let arg = String(js.dropFirst(js.distance(from: js.startIndex, to: js.firstIndex(of: "(")!) + 1).dropLast(2))
+        let inner = (try? JSONSerialization.jsonObject(with: Data("[\(arg)]".utf8))) as? [String]
+        let obj = inner?.first.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any]
+        check(obj?["hdmvMenu"] as? Bool == false && obj?["bdj"] as? Bool == false && obj?["error"] == nil
+              && (obj?["titles"] as? [[String: Any]])?.first?["playlist"] as? Int == 800, "the string is the Android-shape answer")
+        check(DiscTitlesBridge.script(callback: "alert(1)", answer: a) == nil, "no script for a name not of the page's form")
+
+        let fx = try! JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: "Tests/Fixtures/bd-fixture.json")))
+        let src = MemorySource(volumes: [image(fx.images["fe"]!)])
+        let got = await DiscTitlesBridge.answer(DiscTitlesBridge.imageRequest("https://disc.invalid/d.iso")) { _ in src }
+        let want = await BDMV.titles(try! await UDFImage.open(src))
+        check(got == want && !got.titles.isEmpty && got.error == nil, "discTitles answers the image's titles")
+        let notWeb = await DiscTitlesBridge.answer(DiscTitlesBridge.imageRequest("file:///d.iso")) { _ in src }
+        check(notWeb.titles.isEmpty && notWeb.error == "not-a-disc", "a link that is not http(s) answers the error form")
+        let blank = await DiscTitlesBridge.answer(DiscTitlesBridge.imageRequest("https://disc.invalid/d.iso")) { _ in MemorySource(volumes: [Data(count: 1 << 20)]) }
+        check(blank.titles.isEmpty && blank.error != nil, "an unreadable image answers the error form")
+        let folder = DiscTitlesBridge.folderRequest(#"{"BDMV/index.bdmv":{"url":"https://h/i","size":12},"BDMV/x":{"url":5},"BDMV/y":3}"#)
+        check(folder.isoFiles?["BDMV/index.bdmv"]?.url == "https://h/i" && folder.isoFiles?["BDMV/index.bdmv"]?.size == 12
+              && folder.isoFiles?["BDMV/x"]?.url == nil && folder.isoFiles?["BDMV/y"] == nil, "the folder map is read entry by entry")
+        let junk = await DiscTitlesBridge.answer(DiscTitlesBridge.folderRequest("{not json")) { _ in src }
+        check(junk.error == "folder-no-index", "unreadable folder JSON is an empty map: folder-no-index")
     }
 }

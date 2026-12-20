@@ -19,8 +19,8 @@ extension PlayerControls {
     /// Android swallows every key here). Space, letters and Esc fall through to the router.
     func moreMenuHandleKey(_ key: OSDKey) -> Bool {
         switch key {
-        case .up: more.move(-1)
-        case .down: more.move(1)
+        case .up: more.move(-1, count: moreRows.count)
+        case .down: more.move(1, count: moreRows.count)
         case .ret: pickMoreRow(more.focus)
         case .left, .right: break
         default: return false
@@ -33,6 +33,7 @@ extension PlayerControls {
         case .speed:
             let r = playback?.player.playbackRate ?? 1
             return "Speed: " + (abs(r - 1) < 0.01 ? "Normal" : "\(trimRate(r))×")
+        case .chapters: return "Chapters"
         case .info: return L("Info: \(showInfo ? L("On") : L("Off"))")
         case .pauseOnOk: return L("Pause on OK: \(more.pauseOnOk ? L("On") : L("Off"))")
         }
@@ -40,10 +41,12 @@ extension PlayerControls {
 
     /// The menu stays open under what a row opens: closing the Speed sheet lands back here.
     func pickMoreRow(_ idx: Int) {
-        guard MoreMenuRow.allCases.indices.contains(idx) else { return }
+        let rows = moreRows
+        guard rows.indices.contains(idx) else { return }
         more.focus = idx
-        switch MoreMenuRow.allCases[idx] {
+        switch rows[idx] {
         case .speed: openSheet(.speed)
+        case .chapters: openSheet(.chapters)
         case .info: showInfo.toggle()
         case .pauseOnOk:
             more.togglePauseOnOk()
@@ -69,6 +72,35 @@ extension PlayerControls {
         }
         guard more.bareShouldResume(paused: !isPlaying) else { return }
         playback?.player.playerLayer?.play()
+    }
+
+    // MARK: Chapters (#977)
+
+    /// The playing file's chapters: a disc playlist's marks (the concat script's `chapter` entries) or a file's own.
+    var chapters: [Chapter] { playback?.player.playerLayer?.player.chapters ?? [] }
+
+    /// The More menu's rows for this play.
+    var moreRows: [MoreMenuRow] { MoreMenuState.rows(hasChapters: !chapters.isEmpty) }
+
+    /// One row per chapter, its number and start; the one playing is selected, a pick seeks to its start.
+    func chaptersSheetContent() -> OSDSheetContent {
+        let now = playback?.player.playerLayer?.player.currentPlaybackTime ?? 0
+        let list = chapters
+        let current = list.lastIndex { $0.start <= now + 0.5 }
+        return OSDSheetContent(title: "Chapters", rows: list.enumerated().map { i, c in
+            OSDItem(id: "c\(i)", label: "Chapter \(i + 1)  \(Self.chapterClock(c.start))", selected: i == current,
+                    action: { [weak self] in
+                self?.playback?.seek(to: c.start)
+                self?.flash("Chapter \(i + 1)")
+            })
+        })
+    }
+
+    func chaptersSheetHandleKey(_ key: OSDKey) -> Bool { false }
+
+    static func chapterClock(_ seconds: TimeInterval) -> String {
+        let s = max(0, Int(seconds.rounded(.down)))
+        return String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
     }
 
     // MARK: Speed sheet (Mac extra; E9 reaches it from a More menu row)
@@ -107,7 +139,7 @@ extension PlayerView {
                     .contentShape(Rectangle())
                     .onTapGesture { controls.closeTopLayer() }
                 VStack(spacing: 8) {
-                    ForEach(Array(MoreMenuRow.allCases.enumerated()), id: \.offset) { i, row in
+                    ForEach(Array(controls.moreRows.enumerated()), id: \.offset) { i, row in
                         let focused = i == controls.more.focus
                         Text(controls.moreRowLabel(row))
                             .font(.system(size: 18))

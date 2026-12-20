@@ -51,6 +51,13 @@ enum MoreMenuModelCheck {
         check(m.focus == MoreMenuRow.allCases.count - 1, "up from the first row wraps to the last")
         m.move(1)
         check(m.focus == 0, "down from the last row wraps to the first")
+        // #977: Chapters shows only for a play with chapters, after Speed; the focus wraps over the rows on show.
+        check(MoreMenuState.rows(hasChapters: false) == [.speed, .info, .pauseOnOk], "no chapters: no Chapters row")
+        check(MoreMenuState.rows(hasChapters: true) == [.speed, .chapters, .info, .pauseOnOk], "chapters: the Chapters row")
+        m.move(-1, count: 3)
+        check(m.focus == 2, "up from the first of three rows wraps to the third")
+        m.move(1, count: 3)
+        check(m.focus == 0, "down from the third of three rows wraps to the first")
         print("MoreMenuModelCheck: all checks passed")
     }
 }
