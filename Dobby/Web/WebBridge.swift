@@ -182,11 +182,13 @@ extension WebBridge: WKScriptMessageHandler {
                let ms = (dict["ms"] as? NSNumber)?.intValue {
                 playback.setSubtitleOffset(ref: ref, ms: ms)
             }
-        case "discTitles", "discFolderTitles":
+        case "discTitles":
             // #977 P3: the disc chooser's titles, from the main frame only, answered into a callback of the page's form.
             guard mainFrame, let p = payload as? [String: Any], DiscTitlesBridge.callbackOK(p["cb"]) else { return }
-            let req = action == "discTitles" ? DiscTitlesBridge.imageRequest(p["arg"]) : DiscTitlesBridge.folderRequest(p["arg"])
-            answerDiscTitles(req, callback: p["cb"])
+            answerDiscTitles(DiscTitlesBridge.imageRequest(p["arg"]), callback: p["cb"])
+        case "discFolderTitles":
+            guard mainFrame, let p = payload as? [String: Any], DiscTitlesBridge.callbackOK(p["cb"]) else { return }
+            answerDiscTitles(DiscTitlesBridge.folderRequest(p["arg"]), callback: p["cb"])
         case "stop":
             playback.stop()
         case "remoteCommand":
