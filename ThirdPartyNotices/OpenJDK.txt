@@ -4,7 +4,8 @@ OpenJDK (Zero interpreter and class library), used for Blu-ray BD-J disc menus
 Dobby for iPhone and iPad includes a Java runtime built from the OpenJDK project's mobile port:
 the HotSpot Zero interpreter (libjvm), the JDK native libraries of java.base, and a jlinked modules
 image with java.base, java.logging and java.xml. It is built by scripts/build-jdk-ios.sh in this
-repository, unmodified, from:
+repository from the source below, with the patches in scripts/jdk-ios-patches/ applied
+(modified: on iOS the code cache is committed without execute permission):
 
   Source:  https://github.com/openjdk/mobile
   Commit:  c13417aa36f8f44755d0984b58aa735d0b41f233
@@ -14,7 +15,7 @@ repository, unmodified, from:
 License: GNU General Public License, version 2, with the Classpath Exception (class library) and
 GNU General Public License, version 2 (HotSpot), as stated in the LICENSE, ASSEMBLY_EXCEPTION and
 ADDITIONAL_LICENSE_INFO files reproduced below. The complete corresponding source is the archive
-above plus the build script in this repository; it is also available on request for at least
+above plus the build script and patches in this repository; it is also available on request for at least
 three years from the date the app was distributed.
 
 Copyright (c) Oracle and/or its affiliates, and other contributors to the OpenJDK project.
