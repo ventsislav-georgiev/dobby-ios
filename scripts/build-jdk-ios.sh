@@ -66,15 +66,27 @@ build_ffi() {
     && make -j"$JOBS" install ) > "$WORK/logs/ffi-$slice.log" 2>&1 || die "libffi $slice failed: $WORK/logs/ffi-$slice.log"
 }
 
-# OpenJDK (Zero) for one slice: configure + static-libs-image + jmods in $WORK/build/<slice>.
+# The build-machine JDK, same source and version, built for macOS. The iOS configure needs one
+# (openjdk/mobile's own cross "buildjdk" links libjvm with the iOS link flags and fails), and its
+# jmod and jlink tools make the modules image.
+build_host() {
+  local dir="$WORK/build/host"
+  [ -x "$dir/images/jdk/bin/jlink" ] && return 0
+  mkdir -p "$dir"
+  ( cd "$dir" && bash "$WORK/src/jdk/configure" \
+      --with-jvm-variants=server --with-debug-level=release --with-native-debug-symbols=none \
+      --enable-headless-only --disable-warnings-as-errors --with-boot-jdk="$BOOT_JDK" \
+    && make LOG=warn JOBS="$JOBS" jdk-image ) > "$WORK/logs/jdk-host.log" 2>&1 \
+    || die "OpenJDK host failed: $WORK/logs/jdk-host.log"
+}
+
+# OpenJDK (Zero) for one slice: configure + static-libs-image in $WORK/build/<slice>. Only the
+# static image: the iOS port has no shared libjvm (its link uses ELF -soname flags).
 build_jdk() {
-  local slice=$1 dir="$WORK/build/$1" sdk min extra=()
-  [ -f "$dir/images/static-libs/lib/zero/libjvm.a" ] && [ -d "$dir/images/jmods" ] && return 0
+  local slice=$1 dir="$WORK/build/$1" sdk min
+  [ -f "$dir/images/static-libs/lib/zero/libjvm.a" ] && return 0
   sdk=$(xcrun --sdk "$(sdk_of "$slice")" --show-sdk-path)
   min=$(min_flag "$slice")
-  # The device build makes the build-machine JDK (same version) that runs jlink and the
-  # simulator configure; the simulator build reuses it instead of building its own.
-  [ "$slice" = ios-sim ] && extra=(--with-build-jdk="$WORK/build/ios/buildjdk/jdk")
   mkdir -p "$dir"
   ( cd "$dir" && bash "$WORK/src/jdk/configure" \
       --openjdk-target=aarch64-macos-ios --with-sysroot="$sdk" \
@@ -82,10 +94,9 @@ build_jdk() {
       --enable-headless-only --disable-warnings-as-errors \
       --with-libffi-include="$WORK/ffi/$slice/include" --with-libffi-lib="$WORK/ffi/$slice/lib" \
       --with-cups-include="$WORK/cups-include" \
-      --with-boot-jdk="$BOOT_JDK" \
+      --with-boot-jdk="$BOOT_JDK" --with-build-jdk="$WORK/build/host/images/jdk" \
       --with-extra-cflags="$min" --with-extra-cxxflags="$min" --with-extra-ldflags="$min" \
-      ${extra[@]+"${extra[@]}"} \
-    && make LOG=warn JOBS="$JOBS" static-libs-image jmods ) > "$WORK/logs/jdk-$slice.log" 2>&1 \
+    && make LOG=warn JOBS="$JOBS" static-libs-image ) > "$WORK/logs/jdk-$slice.log" 2>&1 \
     || die "OpenJDK $slice failed: $WORK/logs/jdk-$slice.log"
 }
 
@@ -101,7 +112,7 @@ merge_slice() {
 }
 
 package() {
-  local inc="$WORK/merged/include" b="$WORK/build/ios"
+  local inc="$WORK/merged/include" b="$WORK/build/ios" legal
   rm -rf "${inc:?}" && mkdir -p "$inc"
   # jni.h and the platform jni_md.h, from the build's own include image.
   cp "$WORK/src/jdk/src/java.base/share/native/include/jni.h" "$inc/"
@@ -111,16 +122,30 @@ package() {
     -library "$WORK/merged/ios/libzerojdk.a" -headers "$inc" \
     -library "$WORK/merged/ios-sim/libzerojdk.a" -headers "$inc" \
     -output "$OUT/ZeroJDK.xcframework" >/dev/null
-  # jlink runs on the build-machine JDK of the same version, over the device build's jmods (the
-  # class files are the same for both slices; the image carries no native code: lib/modules only).
-  "$b/buildjdk/jdk/bin/jlink" --module-path "$b/images/jmods" --add-modules "$MODULES" \
+  # The modules image is made from the iOS build's own compiled modules (classes, conf, and the
+  # non-native lib files such as tzdb.dat), packed by the host jmod and linked by the host jlink.
+  # It carries no native code (the app links libzerojdk.a): lib/modules, conf, legal, release.
+  # The target platform says macos-aarch64 because jlink knows no "ios"; the iOS port compiles the
+  # macosx class sources, and nothing in the image depends on the platform name.
+  local h="$WORK/build/host/images/jdk/bin" jm="$WORK/jmods" m stage
+  rm -rf "${jm:?}" && mkdir -p "$jm"
+  for m in ${MODULES//,/ }; do
+    stage="$WORK/jmod-stage/$m"
+    rm -rf "${stage:?}" && mkdir -p "$stage/classes" "$stage/libs" "$stage/conf"
+    rsync -a --exclude '_the.*' --exclude '*.batch*' "$b/jdk/modules/$m/" "$stage/classes/"
+    [ -d "$b/support/modules_libs/$m" ] && rsync -a --exclude '*.dylib' --exclude '*.so' --exclude '*.a' "$b/support/modules_libs/$m/" "$stage/libs/"
+    [ -d "$b/support/modules_conf/$m" ] && rsync -a "$b/support/modules_conf/$m/" "$stage/conf/"
+    [ -d "$b/support/modules_legal/$m" ] && legal=(--legal-notices "$b/support/modules_legal/$m") || legal=()
+    "$h/jmod" create --class-path "$stage/classes" --libs "$stage/libs" --config "$stage/conf" \
+      ${legal[@]+"${legal[@]}"} --target-platform macos-aarch64 --module-version "$("$h/java" -version 2>&1 | sed -n 's/.*build \([^)]*\)).*/\1/p' | head -1)" \
+      "$jm/$m.jmod"
+  done
+  "$h/jlink" --module-path "$jm" --add-modules "$MODULES" \
     --compress=zip-9 --strip-debug --no-header-files --no-man-pages \
     --output "$OUT/jdk-runtime"
-  # The app links natives statically: drop any per-platform dylib jlink copied with the modules.
-  find "$OUT/jdk-runtime" \( -name '*.dylib' -o -path '*/bin/*' \) -exec rm -rf {} + 2>/dev/null || true
+  rm -rf "${OUT:?}/jdk-runtime/bin"
   echo "$JDK_REV" > "$OUT/jdk-runtime/SOURCE"
 }
-
 # Checks the output is what the app expects: right platforms, arm64 only, the JNI entry point,
 # and a modules image. Exits non-zero on the first problem.
 verify() {
@@ -159,6 +184,8 @@ if [ ! -f "$WORK/cups-include/cups/cups.h" ]; then
   mkdir -p "$WORK/cups-include" && cp -R "$(xcrun --sdk macosx --show-sdk-path)/usr/include/cups" "$WORK/cups-include/"
 fi
 
+log "building the host JDK (log: $WORK/logs/jdk-host.log)"
+build_host
 for slice in ios ios-sim; do
   log "building $slice (log: $WORK/logs/jdk-$slice.log)"
   build_ffi "$slice"
