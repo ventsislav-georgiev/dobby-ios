@@ -49,9 +49,60 @@ enum DiscPlay {
             guard let only = plan.clips.keys.first, plan.clips.count == 1, let u = urls[only] else { throw DiscError("no-clip") }
             return u
         }
-        guard let text = DiscConcat.script(plan.cuts, urls: urls) else { throw DiscError("no-clip") }
+        guard let text = DiscConcat.script(plan.cuts, urls: urls, streams: plan.streams, chapters: plan.chapters,
+                                          durationMs: plan.durationMs) else { throw DiscError("no-clip") }
         let file = folder.appendingPathComponent("dobby-disc-\(UUID().uuidString.lowercased()).ffconcat")
         try Data(text.utf8).write(to: file, options: .atomic)
         return file
+    }
+}
+
+/// #977 P3: the page's disc chooser asks `window.Dobby.discTitles(isoUrl, callbackName)` or
+/// `discFolderTitles(filesJson, callbackName)`; the answer (BDMV.titlesAnswer, the Android bridge's shape) goes to the
+/// named callback as a JSON string, as js/20 discTitlesParse reads it. Only a name of the page's own form is ever
+/// evaluated (the Linux shell's TITLES_CALLBACK_RE), so a page cannot have the app run arbitrary script.
+enum DiscTitlesBridge {
+    static func callbackOK(_ name: Any?) -> Bool {
+        guard let name = name as? String else { return false }
+        return name.range(of: #"^window\._discTitlesCallbacks\.d[0-9]{1,9}$"#, options: .regularExpression) != nil
+    }
+
+    /// The request of a discTitles call (its isoUrl as given; a non-web link answers the error form).
+    static func imageRequest(_ isoUrl: Any?) -> DiscPlay.Request {
+        DiscPlay.Request(isoUrl: isoUrl as? String, isoFiles: nil, isoMode: nil, isoPlaylist: nil)
+    }
+
+    /// The request of a discFolderTitles call: the page's file map (path -> { url, size }) as JSON. Unreadable JSON
+    /// is an empty map (no index: the error form), as on Linux; an entry of the wrong shape is left out.
+    static func folderRequest(_ filesJson: Any?) -> DiscPlay.Request {
+        var files: [String: FolderDisc.Entry] = [:]
+        if let text = filesJson as? String,
+           let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
+            for (path, v) in obj {
+                guard let e = v as? [String: Any] else { continue }
+                files[path] = FolderDisc.Entry(url: e["url"] as? String, size: (e["size"] as? NSNumber)?.int64Value)
+            }
+        }
+        return DiscPlay.Request(isoUrl: nil, isoFiles: files, isoMode: nil, isoPlaylist: nil)
+    }
+
+    /// The titles answer of a request: the error form when it is no disc or cannot be read.
+    static func answer(_ r: DiscPlay.Request, makeSource: ([URL]) -> DiscByteSource) async -> BDMV.TitlesAnswer {
+        do {
+            guard let disc = try await DiscPlay.open(r, makeSource: makeSource) else { throw DiscError("not-a-disc") }
+            return await BDMV.titles(disc)
+        } catch {
+            return BDMV.TitlesAnswer(titles: [], hdmvMenu: false, bdj: false, error: (error as? DiscError)?.reason ?? "io")
+        }
+    }
+
+    /// The script that hands the answer to the callback; nil for a name not of the page's form.
+    static func script(callback: Any?, answer: BDMV.TitlesAnswer) -> String? {
+        guard callbackOK(callback), let name = callback as? String,
+              let json = try? JSONEncoder().encode(answer),
+              let quoted = try? JSONSerialization.data(withJSONObject: [String(decoding: json, as: UTF8.self)]) else { return nil }
+        // The JSON string as a JS string literal: the one-element array's text without its brackets.
+        let literal = String(decoding: quoted, as: UTF8.self).dropFirst().dropLast()
+        return "typeof \(name) === 'function' && \(name)(\(literal));"
     }
 }

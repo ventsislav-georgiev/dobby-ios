@@ -2861,9 +2861,6 @@ PWA_CALLS_NOT_DECLARED = {
 # bridge before it lands here, and comes off the list the day BridgeInjection.swift declares
 # it (a FAIL below, so the list cannot quietly hide an iOS name).
 PROVIDED_BY_OTHER_BRIDGE = {
-    "discImages": "Linux shell flag: disc images play on the device (js/20 disc gates).",
-    "discTitles": "Linux shell: the disc title chooser for an image.",
-    "discFolderTitles": "Linux shell: the disc title chooser for a BDMV folder.",
     "archiveVolumes": "Linux shell flag: multi-volume archives open on the device.",
     "zipList": "Linux shell: lists an archive's entries.",
     "phoneLink": "Linux shell flag: phone link pairing is offered.",
