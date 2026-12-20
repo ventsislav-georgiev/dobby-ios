@@ -22,7 +22,8 @@ enum DiscBDJ {
     static func attach() -> Bool {
         lock.lock(); defer { lock.unlock() }
         if let attached { return attached }
-        guard available else { attached = false; return false }
+        // BDJGate off (until #985): no BD-J, and no JVM is ever created
+        guard BDJGate.enabled, available else { attached = false; return false }
         var vm: UnsafeMutableRawPointer?, loader: UnsafeMutableRawPointer?
         var err = [CChar](repeating: 0, count: 256)
         let rc = dobby_bdj_shared_vm(appURL.appendingPathComponent("bdj").path, &vm, &loader, &err, err.count)

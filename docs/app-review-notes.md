@@ -5,6 +5,11 @@ Keep it short and keep any content-source names out of it.
 
 ## Blu-ray disc menus (BD-J)
 
+**Current build: BD-J is NOT enabled.** The Java runtime is in the bundle but is never started: a BD-J disc plays its
+main film, as any disc without a menu does. HDMV (non-Java) Blu-ray menus play as before. For this build's notes, use
+only this paragraph. The text below is for the build that enables BD-J, once the remaining file operations are
+confined (see the known limit).
+
 Dobby plays Blu-ray menus, including BD-J, by interpreting the Java program on the user's own disc; nothing is
 downloaded. The Java interpreter (OpenJDK, Zero, interpreter only, no JIT and no generated code) and the menu layer
 (libbluray) are part of the app bundle. A disc's program runs only while its menu plays, with the player profile that

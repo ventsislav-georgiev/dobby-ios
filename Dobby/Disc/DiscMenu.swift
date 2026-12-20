@@ -265,15 +265,19 @@ enum DiscMenuRule {
 
     /// The titles answer's flags on this build: hdmvMenu only where the engine is linked; bdj only where the BD-J
     /// host is in the app too (#984, `bdjHost`), so the chooser shows a BD-J disc's menu row only where it plays.
-    static func answerFlags(_ info: Info?, engine: Bool, bdjHost: Bool = false) -> (hdmvMenu: Bool, bdj: Bool) {
-        (engine && (info?.hdmvMenu ?? false), engine && bdjHost && (info?.bdj ?? false))
+    /// `gate` is BDJGate.enabled: off, bdj is false whatever the host.
+    static func answerFlags(_ info: Info?, engine: Bool, bdjHost: Bool = false,
+                            gate: Bool = BDJGate.enabled) -> (hdmvMenu: Bool, bdj: Bool) {
+        (engine && (info?.hdmvMenu ?? false), engine && gate && bdjHost && (info?.bdj ?? false))
     }
 
     /// A payload plays the menu only when it asks for it, the engine is linked, libbluray opened the disc, and the
     /// disc is HDMV with no BD-J, or BD-J with the BD-J host attached (#984); anything else plays the main film as #977 does.
-    static func playsMenu(isoMode: String?, engine: Bool, opened: Info?, bdjHost: Bool = false) -> Bool {
+    /// `gate` is BDJGate.enabled: off, a BD-J disc never plays its menu.
+    static func playsMenu(isoMode: String?, engine: Bool, opened: Info?, bdjHost: Bool = false,
+                          gate: Bool = BDJGate.enabled) -> Bool {
         guard isoMode == "menu", engine, let opened else { return false }
-        return opened.bdj ? bdjHost : opened.hdmvMenu
+        return opened.bdj ? gate && bdjHost : opened.hdmvMenu
     }
 }
 
@@ -328,7 +332,7 @@ extension DiscMenuRule {
 
     /// The BD-J host (JVM and layer) is in this build and bundle (#984).
     #if canImport(Bluray) && DOBBY_BDJ
-    static var bdjHost: Bool { DiscBDJ.available }
+    static var bdjHost: Bool { BDJGate.enabled && DiscBDJ.available }
     #else
     static let bdjHost = false
     #endif
@@ -360,4 +364,14 @@ extension DiscMenuInput {
         guard live, !controlsVisible else { return false }
         return nav == .back || overlayShown
     }
+}
+
+/// The app's one BD-J switch. OFF in shipped builds until #985 confines the disc code's file mutators (delete,
+/// rename, mkdir, chmod, the setters, hard links and symlinks): until then a disc could delete app files or hard-link
+/// an outside file into its store and read it. Off: the titles answer says bdj false, a BD-J disc in menu mode plays
+/// the main film, and the JVM is never created (DiscBDJ.attach); HDMV menus are unaffected. The self-tests
+/// (scripts/bdj-selftest.sh) build the host without the app and run BD-J regardless. #985 flips it (and the
+/// run-checks pin).
+enum BDJGate {
+    static let enabled = false
 }
