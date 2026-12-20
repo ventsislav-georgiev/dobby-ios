@@ -41,6 +41,10 @@ targets:
       # and the shell would 404 its own scripts.
       - path: Dobby/Shell
         type: folder
+      # #985: the notices of the code the app bundles (OpenJDK GPLv2 + Classpath Exception, libbluray and libudfread
+      # LGPL, libffi), shipped as <App>.app/ThirdPartyNotices/*.txt. The app has no notices screen.
+      - path: ThirdPartyNotices
+        type: folder
       - Shared
       # #984: the BD-J host (JNI_CreateJavaVM on the linked ZeroJDK, ImageIO/CoreText natives). iOS only: the Mac app
       # links no JDK.
