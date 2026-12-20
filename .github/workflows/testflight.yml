@@ -195,7 +195,7 @@ jobs:
       # framework) is built here from the sources pinned in bluray-ios.lock; nothing prebuilt.
       - name: Build libbluray for iOS
         run: |
-          brew install meson ninja
+          brew install meson ninja pkgconf
           scripts/build-bluray-ios.sh
 
       - name: Generate Xcode project

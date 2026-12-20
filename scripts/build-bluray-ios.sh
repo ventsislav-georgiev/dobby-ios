@@ -17,7 +17,7 @@
 # (bitmap) subtitles reach the player in the TS and are drawn there, so TextST is not drawn in
 # disc-menu playback. AACS and BD+ are not built or bundled (libbluray only dlopens them).
 #
-# Needs Xcode, meson (1.2 or later) and ninja. A second run with the same lock is a no-op (the stamp holds the
+# Needs Xcode, meson (1.2 or later), ninja and pkg-config. A second run with the same lock is a no-op (the stamp holds the
 # lock's and this script's sha). Work folder: $BLURAY_IOS_WORK (default bluray-ios/, gitignored).
 #
 # Usage: scripts/build-bluray-ios.sh            build (or confirm the cache) and verify
@@ -132,7 +132,8 @@ verify() {
 }
 [ "${1:-}" = --verify ] && { verify; exit 0; }
 if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$LOCK_SHA" ] && [ -d "$OUT" ]; then verify; exit 0; fi
-command -v meson >/dev/null && command -v ninja >/dev/null || die "needs meson and ninja (brew install meson ninja)"
+command -v meson >/dev/null && command -v ninja >/dev/null && command -v pkg-config >/dev/null \
+  || die "needs meson, ninja and pkg-config (brew install meson ninja pkgconf)"
 mkdir -p "$WORK/dl" "$WORK/logs"
 fetch "$UDF_URL" "$UDF_SHA" "$WORK/dl/libudfread.tar.xz"
 fetch "$BD_URL" "$BD_SHA" "$WORK/dl/libbluray.tar.xz"

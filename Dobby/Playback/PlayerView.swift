@@ -158,20 +158,20 @@ struct PlayerView: View {
                 .onFinish { _, err in   // #560: the end inside a running Next episode countdown is next
                     playback.onFinish(error: err, next: controls.skip.nextOnNaturalEnd(ref: playback.activeRef, failed: err != nil))
                 }
+                .overlay { discMenuPlane }                         // #978: on the video's own frame and zoom
                 .aspectTransform(controls)                         // AspectSheet.swift (E7, #477 reset)
                 .ignoresSafeArea()
                 .clipped()
+        }
+    }
 
-            // #978: a live disc menu's graphics plane (1920x1080) over the picture, fitted and zoomed as the video is.
-            if let menu = playback.discMenuOverlay {
-                Image(decorative: menu, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .aspectTransform(controls)
-                    .ignoresSafeArea()
-                    .clipped()
-                    .allowsHitTesting(false)
-            }
+    /// #978: a live disc menu's graphics plane (1920x1080), fitted to the video's frame as the picture is.
+    @ViewBuilder private var discMenuPlane: some View {
+        if let menu = playback.discMenuOverlay {
+            Image(decorative: menu, scale: 1)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .allowsHitTesting(false)
         }
     }
 

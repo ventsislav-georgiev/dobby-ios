@@ -97,7 +97,7 @@ final class DiscMenuSession: DiscMenuControl, @unchecked Sendable {
 
     var planeSize: CGSize { lock.lock(); defer { lock.unlock() }; return CGSize(width: canvas.width, height: canvas.height) }
 
-    private func emit(_ reason: String) {
+    private func finish(_ reason: String) {
         DispatchQueue.main.async { [weak self] in self?.onEnd?(reason) }
     }
 
@@ -106,7 +106,7 @@ final class DiscMenuSession: DiscMenuControl, @unchecked Sendable {
         defer { unlink(fifo.path) }
         var out: Int32 = -1
         while out < 0 {
-            if isStopped { emit("stop"); return }
+            if isStopped { finish("stop"); return }
             out = open(fifo.path, O_WRONLY | O_NONBLOCK)
             if out < 0 { usleep(50_000) }
         }
@@ -151,7 +151,7 @@ final class DiscMenuSession: DiscMenuControl, @unchecked Sendable {
             }
         }
         if isStopped { reason = "stop" }
-        emit(reason)
+        finish(reason)
     }
 
     // MARK: Overlay (called by libbluray on the reader thread)
