@@ -125,8 +125,13 @@ final class PlaybackCoordinator: ObservableObject {
 
     var qualityOptions: [PlayNativePayload.QualityOption] { request?.qualityOptions ?? [] }
 
+    /// #977: the disc play's URL (DiscPlay: an ffconcat script, or the Largest clip on the loopback server).
+    @Published private(set) var discURL: URL?
+    private var discTask: Task<Void, Never>?
+
     /// Resolved playable URL for the current request.
     var playURL: URL? {
+        if let discURL { return discURL }
         if let audioOnlyURL { return audioOnlyURL }
         if let adaptiveManifestURL { return adaptiveManifestURL }
         guard let req = request else { return nil }
@@ -136,6 +141,52 @@ final class PlaybackCoordinator: ObservableObject {
     // MARK: Web → native
 
     func play(_ req: PlayNativePayload) {
+        discTask?.cancel()
+        discTask = nil
+        dropDisc()
+        if req.disc.isDisc {
+            playDisc(req)
+            return
+        }
+        open(req)
+    }
+
+    /// #977: a disc payload resolves first (its clips on the loopback server, the concat script written), then
+    /// opens in KSMEPlayer. A disc that cannot be read ends the play at once with DiscPlay.errorCode, the code the
+    /// page shows for a disc it cannot play; activeRef is set while it resolves so a stop still reports.
+    private func playDisc(_ req: PlayNativePayload) {
+        activeRef = req.ref
+        lastPositionMs = req.startMs ?? 0
+        lastDurationMs = 0
+        mark("disc resolve ref=\(req.ref)")
+        let headers = ["User-Agent": AppConfig.streamUserAgent]
+        let folder = FileManager.default.temporaryDirectory
+        discTask = Task { [weak self] in
+            do {
+                let url = try await DiscPlay.prepare(req.disc, server: .shared, folder: folder) {
+                    HTTPRangeSource(urls: $0, headers: headers)
+                }
+                guard let self, !Task.isCancelled, self.activeRef == req.ref else { return }
+                self.discURL = url
+                self.mark("disc open \(url.isFileURL ? "concat" : "clip")")
+                self.open(req)
+            } catch {
+                guard let self, !Task.isCancelled, self.activeRef == req.ref else { return }
+                self.mark("disc unsupported reason=\((error as? DiscError)?.reason ?? "io")")
+                self.emit("dobbyNativePlaybackEnded", completed: false, extra: ["errorCode": DiscPlay.errorCode])
+                self.clear()
+            }
+        }
+    }
+
+    /// The disc play's routes and its concat script go with it.
+    private func dropDisc() {
+        if let u = discURL, u.isFileURL { try? FileManager.default.removeItem(at: u) }
+        discURL = nil
+        DiscRangeServer.shared.clear()
+    }
+
+    private func open(_ req: PlayNativePayload) {
         // ytdlpAdaptive = separate video-only + audio-only googlevideo streams. Android
         // muxes them via MergingMediaSource; KSPlayer has no remote-stream muxing, so
         // wrap both in a synthesized static MPD — FFmpeg's dash demuxer fetches and
@@ -162,7 +213,7 @@ final class PlaybackCoordinator: ObservableObject {
             adaptiveManifestURL = mpd
             mark("adaptive-pair via synthesized MPD \(mpd.lastPathComponent)")
         }
-        guard (req.url ?? req.videoUrl) != nil else {
+        guard discURL != nil || (req.url ?? req.videoUrl) != nil else {
             NSLog("%@", "Dobby: play missing url ref=\(req.ref)")
             return
         }
@@ -210,7 +261,10 @@ final class PlaybackCoordinator: ObservableObject {
         // back to the second on failure. The synthesized MPD is FFmpeg-only,
         // so the default (KSAVPlayer) burns an async AVFoundation failure on
         // every open — including each quality switch. Route per lane instead.
-        KSOptions.firstPlayerType = req.isAdaptivePair ? KSMEPlayer.self : KSAVPlayer.self
+        // #977: a disc is FFmpeg-only too: its ffconcat script needs the concat demuxer's `safe` at 0 (the entries
+        // are http URLs, which safe mode refuses). Set per open, cleared for every other play: one shared object.
+        KSOptions.firstPlayerType = req.isAdaptivePair || discURL != nil ? KSMEPlayer.self : KSAVPlayer.self
+        options.formatContextOptions["safe"] = discURL?.isFileURL == true ? 0 : nil
         activeRef = req.ref
         request = req
         loadArtwork(req)
@@ -663,6 +717,9 @@ final class PlaybackCoordinator: ObservableObject {
         lastReportSec = 0
         adaptiveManifestURL = nil
         audioOnlyURL = nil
+        discTask?.cancel()
+        discTask = nil
+        dropDisc()
         currentVideoUrl = nil
         resumeSeconds = nil
         subtitleCatalog = []
@@ -839,5 +896,14 @@ final class PreferredTrackOptions: KSOptions {
 
     override func wantedAudio(tracks: [MediaPlayerTrack]) -> Int? {
         TrackPreference.pick(tracks.map(\.languageCode), priority: audioPriority)
+    }
+}
+
+// #977: the payload's disc keys as DiscPlay reads them. Here, not in PlayNativePayload.swift: the payload file is
+// built on its own by Tests/run-checks.sh (the #586 subtitle-mode check), without the Disc sources.
+extension PlayNativePayload {
+    var disc: DiscPlay.Request {
+        DiscPlay.Request(isoUrl: isoUrl, isoFiles: isoFiles?.mapValues { FolderDisc.Entry(url: $0.url, size: $0.size) },
+                         isoMode: isoMode, isoPlaylist: isoPlaylist)
     }
 }

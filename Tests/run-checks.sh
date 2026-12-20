@@ -305,6 +305,22 @@ xcrun swiftc -o "$OUT5" \
   Dobby/Playback/ScrubState.swift Tests/ScrubStateCheck.swift
 "$OUT5"
 
+# #977: the Blu-ray disc reader (UDF image, BDMV folder map, MPLS/CLPI, the main-title rule) against the
+# fixture the Linux shell's builder made and the answers its disc.js gives for it.
+OUTDISC="$(mktemp -d)/disc-reader-check"
+xcrun swiftc -o "$OUTDISC" \
+  Dobby/Disc/DiscSource.swift Dobby/Disc/UDFImage.swift Dobby/Disc/BDMV.swift Tests/DiscReaderCheck.swift
+"$OUTDISC"
+
+# #977 P2: the disc's loopback range server (range math, 404 for an unknown or earlier path, methods, loopback-only
+# peers), a file read across its runs, the ffconcat script text, the payload's pick, and the fixture image served
+# end to end on a real listener.
+OUTDSRV="$(mktemp -d)/disc-server-check"
+xcrun swiftc -o "$OUTDSRV" \
+  Dobby/Disc/DiscSource.swift Dobby/Disc/UDFImage.swift Dobby/Disc/BDMV.swift Dobby/Disc/DiscRangeServer.swift \
+  Dobby/Disc/DiscPlay.swift Tests/DiscServerCheck.swift
+"$OUTDSRV"
+
 # #466: the Mac OSD's pure-logic files (no SwiftUI / KSPlayer import), one check each. The
 # entries that own them (E3 #468, E6 #471, E7 #472) fill the files and their checks.
 for PURE in SubtitleOrdering SubsDelayModel AspectModel AudioTrackLabel StyleSheet MoreMenuModel PauseInfoModel TrackPreference OnDeviceRouting; do
@@ -1231,7 +1247,8 @@ def body_of(name):
 resets = ["options.hardwareDecode = KSOptions.hardwareDecode",
           "options.asynchronousDecompression = KSOptions.asynchronousDecompression",
           "options.videoFilters = []"]
-play = body_of("play")
+# #977: play() hands a disc payload to open() after resolving it; the resets live in open().
+play = body_of("open")
 for line in resets:
     if play.count("\n        %s\n" % line) != 1:
         fail("PlaybackCoordinator.play() no longer resets %r once at its top level before each open" % line)
@@ -1355,7 +1372,7 @@ src = {}
 for path in sorted(glob.glob("Dobby/**/*.swift", recursive=True)):
     src[path] = strip_swift(open(path).read(), path)
 pc = src["Dobby/Playback/PlaybackCoordinator.swift"]
-m = re.search(r"\n    func play\(", pc)
+m = re.search(r"\n    private func open\(", pc)
 end = re.search(r"\n    (?:private |static |@\w+ )*func ", pc[m.end():])
 play = pc[m.start():m.end() + end.start()]
 fix = "\n        KSOptions.preferredFrame = false\n"
@@ -2818,8 +2835,6 @@ from swift_strip import strip_swift
 from js_strip import strip_js
 
 MEMBERS_WITH_NO_PWA_CALLER = {
-    "platform": "identity string the wrapper advertises; nothing in the PWA branches on it "
-                "(canPlayNative is what every call site tests instead).",
     "version": "same — advertised, never read. Kept so a future PWA can gate on a wrapper age.",
     "isCarAudio": "written by the wrapper, not called: WebBridge.pushCarRoute assigns "
                   "window.Dobby.isCarAudio and the PWA is notified through the separate "
@@ -2838,6 +2853,23 @@ PWA_CALLS_NOT_DECLARED = {
                            "installed before #158 would silently lose book removal. Drop the "
                            "else-branch there and this entry together once every installed "
                            "build carries removeNativeOffline.",
+}
+
+# Called by the PWA on window.Dobby, provided by ANOTHER platform's bridge (the Linux shell's
+# preload exposes window.Dobby too), not by this one. Every call site is typeof- or
+# value-guarded, so on iOS the feature is simply off. Each name must be checked against that
+# bridge before it lands here, and comes off the list the day BridgeInjection.swift declares
+# it (a FAIL below, so the list cannot quietly hide an iOS name).
+PROVIDED_BY_OTHER_BRIDGE = {
+    "discImages": "Linux shell flag: disc images play on the device (js/20 disc gates).",
+    "discTitles": "Linux shell: the disc title chooser for an image.",
+    "discFolderTitles": "Linux shell: the disc title chooser for a BDMV folder.",
+    "archiveVolumes": "Linux shell flag: multi-volume archives open on the device.",
+    "zipList": "Linux shell: lists an archive's entries.",
+    "phoneLink": "Linux shell flag: phone link pairing is offered.",
+    "phoneLinkPairCode": "Linux shell: the phone link pair code.",
+    "quit": "Linux shell: Settings > System > Quit Dobby.",
+    "tvLayout": "Linux shell: TV layout chosen from the environment.",
 }
 
 def read(path):
@@ -3033,7 +3065,15 @@ if len(calls) < 12:
     fail("only %d name(s) reached on a window.Dobby receiver across the PWA — the call-site "
          "matcher has gone blind and the comparisons below would pass on nothing (#158)." % len(calls))
 
-undeclared = sorted(n for n in calls if n not in declared and n not in PWA_CALLS_NOT_DECLARED)
+for name in sorted(PROVIDED_BY_OTHER_BRIDGE):
+    if name in declared:
+        fail("PROVIDED_BY_OTHER_BRIDGE lists %s, but BridgeInjection.swift now declares it: drop "
+             "the entry, it is an iOS name now and the checks below must see it (#977)." % name)
+    if name not in calls:
+        fail("PROVIDED_BY_OTHER_BRIDGE lists %s, which no PWA call site names any more: drop "
+             "the entry (#977)." % name)
+undeclared = sorted(n for n in calls if n not in declared and n not in PWA_CALLS_NOT_DECLARED
+                    and n not in PROVIDED_BY_OTHER_BRIDGE)
 if undeclared:
     fail("the PWA calls %d name(s) on a window.Dobby receiver that BridgeInjection.swift does "
          "not declare: %s. Either it was renamed on the Apple side alone, or it was never added, "

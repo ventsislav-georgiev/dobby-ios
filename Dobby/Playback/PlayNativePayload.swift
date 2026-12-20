@@ -39,6 +39,26 @@ struct PlayNativePayload: Decodable {
     let durationMs: Int?            // ytdlpAdaptive: for the synthesized MPD
     let qualityOptions: [QualityOption]?   // ytdlpAdaptive: per-height video alternates
 
+    // #977: a Blu-ray disc (DiscPlay.swift): isoUrl an image, isoFiles a BDMV folder's map (relative path ->
+    // { url, size }); isoMode ("largest") and isoPlaylist (Title N) are the chooser's pick, as on Linux.
+    let isoUrl: String?
+    let isoFiles: [String: DiscFileEntry]?
+    let isoMode: String?
+    let isoPlaylist: Int?
+
+    /// One isoFiles entry, read leniently: a field of the wrong type is left out (the folder map then skips the
+    /// entry) instead of failing the whole payload's decode.
+    struct DiscFileEntry: Decodable {
+        let url: String?
+        let size: Int64?
+        private enum K: String, CodingKey { case url, size }
+        init(from decoder: Decoder) {
+            let c = try? decoder.container(keyedBy: K.self)
+            url = try? c?.decode(String.self, forKey: .url)
+            size = (try? c?.decode(Int64.self, forKey: .size)) ?? nil
+        }
+    }
+
     /// One selectable quality: a video-only URL sharing the payload's audio stream.
     struct QualityOption: Decodable {
         let label: String?
