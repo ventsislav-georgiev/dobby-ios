@@ -4,6 +4,7 @@
 #include "bdj_host.h"
 #include <stdio.h>
 #include <time.h>
+#include "listen_loopback.h"
 
 static double ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 
@@ -16,6 +17,11 @@ int main(int argc, char **argv) {
     jint rc = dobby_bdj_create_vm(argv[1], cp, &vm, &env, err, sizeof err);
     if (rc != JNI_OK) { fprintf(stderr, "bdj-selftest: %s\n", err); return 1; }
     double t1 = ms();
+    char port[16];
+    snprintf(port, sizeof port, "%d", listen_loopback());
+    jclass sys = (*env)->FindClass(env, "java/lang/System");
+    jmethodID sp = (*env)->GetStaticMethodID(env, sys, "setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+    (*env)->CallStaticObjectMethod(env, sys, sp, (*env)->NewStringUTF(env, "dobby.test.port"), (*env)->NewStringUTF(env, port));
     jclass c = (*env)->FindClass(env, "BdjSelfTest");
     jmethodID m = c ? (*env)->GetStaticMethodID(env, c, "run", "()I") : NULL;
     jint fails = m ? (*env)->CallStaticIntMethod(env, c, m) : -1;

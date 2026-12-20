@@ -45,6 +45,45 @@ public final class BdjSelfTest {
         o.write(ByteBuffer.allocate(4).putInt((int) c.getValue()).array());
     }
 
+    /**
+     * #985: the sandbox cases (xlet/SandboxProbe) as disc code: the probe is defined by a loader of its own, as an
+     * Xlet's classes are. Scratch: <run dir>/sandbox/{store/, outside.txt}; selftest_main.c listens on dobby.test.port.
+     */
+    @SuppressWarnings("unchecked")
+    static void sandbox() throws Exception {
+        java.net.URL jar = BdjSelfTest.class.getProtectionDomain().getCodeSource().getLocation();
+        java.io.File bdj = new java.io.File(jar.toURI()).getParentFile();
+        java.io.File scratch = new java.io.File(bdj.getParentFile(), "sandbox"), store = new java.io.File(scratch, "store");
+        store.mkdirs();
+        java.io.File outside = new java.io.File(scratch, "outside.txt");
+        java.nio.file.Files.write(outside.toPath(), "outside".getBytes("UTF-8"));
+        org.videolan.XletSandbox.confine(new String[] {store.getPath()}, new String[] {bdj.getPath()});
+        int port = Integer.parseInt(System.getProperty("dobby.test.port", "0"));
+        check(port > 0, "sandbox: the harness listens on a loopback port");
+        try (java.net.URLClassLoader foreign = new java.net.URLClassLoader(new java.net.URL[] {jar}, null)) {
+            Class<?> probe = Class.forName("SandboxProbe", true, foreign);
+            check(probe.getClassLoader() == foreign, "sandbox: the probe is foreign code");
+            java.util.List<String> lines = (java.util.List<String>) probe.getMethod("run", String.class, String.class, int.class)
+                .invoke(null, store.getPath(), outside.getPath(), port);
+            for (String s : lines) check(s.startsWith("PASS "), s.substring(5));
+        }
+        // the thread-group rule: JDK-only code (no disc frame on the stack) on a thread in an Xlet's group is disc code
+        java.lang.reflect.Constructor<?> k = Class.forName("org.videolan.BDJThreadGroup")
+            .getDeclaredConstructor(String.class, Class.forName("org.videolan.BDJXletContext"));
+        k.setAccessible(true);
+        final Throwable[] got = new Throwable[1];
+        final java.io.File out = outside;
+        Thread t = new Thread((ThreadGroup) k.newInstance("sandbox-probe", null), () -> {
+            try { new java.io.FileInputStream(out).close(); } catch (Throwable e) { got[0] = e; }
+        });
+        t.start();
+        t.join();
+        check(got[0] != null && String.valueOf(got[0].getMessage()).contains("xlet-sandbox"),
+              "sandbox: a read on a thread in an Xlet's thread group" + (got[0] == null ? "" : " (" + got[0] + ")"));
+        check(new String(java.nio.file.Files.readAllBytes(outside.toPath()), "UTF-8").equals("outside"),
+              "sandbox: the host itself still reads outside the store");
+    }
+
     @SuppressWarnings("unchecked")
     public static int run() throws Exception {
         long t0 = System.nanoTime();
@@ -92,6 +131,7 @@ public final class BdjSelfTest {
         check((frame[0] & 0xffffffff) == 0xff000080, "frame: background fill in ARGB " + Integer.toHexString(frame[0]));
         check(text > 40 && text < 160 * 48 / 2, "frame: text pixels drawn through ArtFonts (" + text + ")");
 
+        sandbox();
         System.out.println("bdj-selftest: " + passes + " passed, " + fails + " failed, " + (System.nanoTime() - t0) / 1_000_000 + " ms");
         return fails;
     }

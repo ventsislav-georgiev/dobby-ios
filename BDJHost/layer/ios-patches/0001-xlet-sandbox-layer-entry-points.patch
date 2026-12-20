@@ -1,0 +1,30 @@
+--- a/java/java/awt/BDToolkitBase.java
++++ b/java/java/awt/BDToolkitBase.java
+@@ -169,6 +169,8 @@
+         }
+ 
+         org.videolan.LazyDiscCopy.demandPath(filename); // Dobby #917
++        byte[] now = org.videolan.XletSandbox.readNow(filename); // Dobby #985: disc code's file, read on its thread
++        if (now != null) return createImage(now, 0, now.length);
+         ImageProducer ip = new FileImageSource(filename);
+         Image newImage = createImage(ip);
+         return newImage;
+@@ -179,6 +181,8 @@
+             logger.error("createImage(): no context " + Logger.dumpStack());
+         }
+         org.videolan.LazyDiscCopy.demandUrl(url); // Dobby #917
++        byte[] now = org.videolan.XletSandbox.readNow(url); // Dobby #985: disc code's URL, opened on its thread
++        if (now != null) return createImage(now, 0, now.length);
+         ImageProducer ip = new URLImageSource(url);
+         Image newImage = createImage(ip);
+         return newImage;
+--- a/java/java/awt/Font.java
++++ b/java/java/awt/Font.java
+@@ -183,6 +183,7 @@
+             throw new NullPointerException("fontFile is null");
+         }
+ 
++        org.videolan.XletSandbox.checkRead(fontFile.getPath()); // Dobby #985: read natively, here and when drawn
+         String data[] = BDFontMetrics.getFontFamilyAndStyle(fontFile.getPath());
+         if (data == null || data.length < 2) {
+             throw new FontFormatException("error loading font " + fontFile.getPath());

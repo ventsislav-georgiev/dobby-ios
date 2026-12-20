@@ -41,7 +41,15 @@ targets:
       # and the shell would 404 its own scripts.
       - path: Dobby/Shell
         type: folder
+      # #985: the notices of the code the app bundles (OpenJDK GPLv2 + Classpath Exception, libbluray and libudfread
+      # LGPL, libffi), shipped as <App>.app/ThirdPartyNotices/*.txt. The app has no notices screen.
+      - path: ThirdPartyNotices
+        type: folder
       - Shared
+      # #984: the BD-J host (JNI_CreateJavaVM on the linked ZeroJDK, ImageIO/CoreText natives). iOS only: the Mac app
+      # links no JDK.
+      - path: BDJHost/native
+        destinationFilters: [iOS]
     dependencies:
       - package: KSPlayer
         product: KSPlayer
@@ -104,6 +112,15 @@ targets:
         "DOBBY_URL_SCHEME[sdk=iphone*]": dobby
         SWIFT_VERSION: "5.0"
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # #984: BD-J on iOS. ZeroJDK (scripts/build-jdk-ios.sh into jdk-ios/out, cached in CI) is force_loaded: HotSpot
+        # finds the JDK's own natives by dlsym, so a plain link would drop them. GPLv2 with the Classpath Exception
+        # (ThirdPartyNotices/OpenJDK.txt). DOBBY_BDJ turns on Dobby/Disc/DiscBDJ.swift; the bridging header is the host's C API.
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphone*]": $(inherited) DOBBY_BDJ
+        "SWIFT_OBJC_BRIDGING_HEADER[sdk=iphone*]": BDJHost/native/dobby-bdj-bridge.h
+        "HEADER_SEARCH_PATHS[sdk=iphoneos*]": $(inherited) $(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64/Headers
+        "HEADER_SEARCH_PATHS[sdk=iphonesimulator*]": $(inherited) $(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64-simulator/Headers
+        "OTHER_LDFLAGS[sdk=iphoneos*]": $(inherited) -Wl,-force_load,$(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64/libzerojdk.a -lc++ -lz -framework Security -framework CoreText -framework ImageIO
+        "OTHER_LDFLAGS[sdk=iphonesimulator*]": $(inherited) -Wl,-force_load,$(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64-simulator/libzerojdk.a -lc++ -lz -framework Security -framework CoreText -framework ImageIO
     preBuildScripts:
       # Refreshes Dobby/Shell from the sibling ../dobby checkout on every build, so the
       # bundled shell cannot go stale against the PWA it is a copy of. Android hangs the
@@ -120,7 +137,7 @@ targets:
       # the Python tree from the private sibling checkout, and degrades to no Python without one.
       - path: scripts/copy-python.sh
         name: Embed Python and the Python tree
-      # #983: the BD-J layer jar and its JVM options as resources (iOS only; the JVM is linked in P5)
+      # #983: the BD-J layer jar and its JVM options as resources; #984: the Java runtime image at <App>/lib (iOS only)
       - path: scripts/copy-bdj-layer.sh
         name: Copy the BD-J layer
 

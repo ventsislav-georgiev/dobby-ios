@@ -6,7 +6,8 @@
 # libbluray's j2me layer plus a small java.awt shim is compiled *into java.base* (--patch-module) and the
 # layer's image and font paths call the host (org.videolan.ArtImages / ArtFonts -> HostMedia, ImageIO and
 # CoreText). The sources are vendored in BDJHost/layer (shim, art, patches; the source revision is in
-# bdj-layer.lock) and applied to the libbluray release tarball pinned in bluray-ios.lock.
+# bdj-layer.lock) and applied to the libbluray release tarball pinned in bluray-ios.lock. BDJHost/layer/ios is
+# iOS-only, not vendored (#985: org.videolan.XletSandbox, which BDJHost/native/bdj_sandbox.c binds the JDK natives to).
 #
 #   $OUT/layer-native.jar   the layer, natives left native (libbluray's C side binds them)
 #   $OUT/jvm-ios.args       JNI_CreateJavaVM options, one per line: modules, reads and one --add-exports per
@@ -52,8 +53,10 @@ cp -R "$BDJ/java" "$BDJ/java-j2me" "$W/lb/"
 cp "$BDJ/java-j2se/java/awt/image/BufferedImage.java" "$W/lb/picked/java/awt/image/"
 cp "$BDJ/java-j2se/sun/awt/image/BufferedImagePeer.java" "$W/lb/picked/sun/awt/image/"
 for p in "$L"/patches/*.patch; do /usr/bin/patch -s -p1 -d "$W/lb" < "$p"; done
+# iOS-only patches after the vendored ones (#985: the Xlet sandbox at the layer APIs that take a path from disc code)
+for p in "$L"/ios-patches/*.patch; do /usr/bin/patch -s -p1 -d "$W/lb" < "$p"; done
 
-SRCS="$L/shim $L/art $W/lb/java $W/lb/java-j2me $W/lb/picked $W/src/contrib/asm/src"
+SRCS="$L/shim $L/art $L/ios $W/lb/java $W/lb/java-j2me $W/lb/picked $W/src/contrib/asm/src"
 find $SRCS -name '*.java' > "$W/srcs.lst"
 "$JDK/bin/javac" --system "$W/rt" --add-modules java.xml --add-reads java.base=java.xml -nowarn -encoding UTF-8 $TGT \
   -XDstringConcat=inline --patch-module java.base="$(echo $SRCS | tr ' ' ':')" -d "$W/plat" @"$W/srcs.lst" > "$W/javac.log" 2>&1 \

@@ -94,7 +94,7 @@ enum DiscTitlesBridge {
             guard titles.error == nil, DiscMenuRule.engine else { return titles }
             // #978: the menu row (js/20 "Disc menu") shows for an HDMV disc where the engine plays it; the same rule
             // libbluray's disc info gives the player, read from the disc's index and movie objects.
-            let flags = DiscMenuRule.answerFlags(await menuInfo(disc), engine: DiscMenuRule.engine)
+            let flags = DiscMenuRule.answerFlags(await menuInfo(disc), engine: DiscMenuRule.engine, bdjHost: DiscMenuRule.bdjHost)
             return BDMV.TitlesAnswer(titles: titles.titles, hdmvMenu: flags.hdmvMenu, bdj: flags.bdj, error: nil)
         } catch {
             return BDMV.TitlesAnswer(titles: [], hdmvMenu: false, bdj: false, error: (error as? DiscError)?.reason ?? "io")

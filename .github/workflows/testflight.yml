@@ -202,10 +202,29 @@ jobs:
           JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home" scripts/build-bluray-ios.sh
 
       # #983: the BD-J layer jar and jvm-ios.args (the app bundles them, scripts/copy-bdj-layer.sh): libbluray's
-      # tarball (bluray-ios.lock) plus BDJHost/layer, javac only, seconds. ZeroJDK is not linked until P5, so the
-      # 40-minute scripts/build-jdk-ios.sh is not run here yet.
+      # tarball (bluray-ios.lock) plus BDJHost/layer, javac only, seconds.
       - name: Build the BD-J layer
         run: JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home" scripts/build-bdj-layer-ios.sh
+
+      # #984: ZeroJDK (OpenJDK Zero for iOS, scripts/build-jdk-ios.sh) is linked into the app and its runtime image
+      # bundled (project.yml, scripts/copy-bdj-layer.sh). A cold build takes about 40 minutes, so its output
+      # (jdk-ios/out: ZeroJDK.xcframework and jdk-runtime) is cached, keyed on what it is built from: jdk-ios.lock, the
+      # source patches, the script and the Xcode version. On a hit the script finds its stamp, verifies and exits.
+      # The job has no timeout-minutes, so GitHub's 360-minute default covers a cold run.
+      - name: Xcode version for the JDK cache key
+        id: xcode
+        run: echo "version=$(xcodebuild -version | tr -s ' \n' '-' | sed 's/-$//')" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the iOS JDK
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: dobby-ios/jdk-ios/out
+          key: jdk-ios-${{ hashFiles('dobby-ios/jdk-ios.lock', 'dobby-ios/scripts/jdk-ios-patches/*.patch', 'dobby-ios/scripts/build-jdk-ios.sh') }}-${{ steps.xcode.outputs.version }}
+
+      - name: Build the iOS JDK (a cache hit only verifies)
+        run: |
+          [ -f jdk-ios/out/.stamp ] || brew install autoconf openjdk@27
+          scripts/build-jdk-ios.sh
 
       - name: Generate Xcode project
         run: xcodegen generate
