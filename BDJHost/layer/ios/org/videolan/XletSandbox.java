@@ -91,6 +91,72 @@ public final class XletSandbox {
         }
     }
 
+    /**
+     * Before a file mutator (bdj_sandbox.c: delete, rename (each end), mkdir, create, permission, owner, time and
+     * xattr setters, java.io and NIO): disc code may change only what lies strictly under a writable root, never a
+     * root itself nor anything outside, read-only roots included. A path whose last element is a symbolic link is
+     * judged by its target, so a link that leads out cannot be renamed or removed either.
+     */
+    static void checkMutate(String path) {
+        if (!discCode()) return;
+        String c;
+        try {
+            c = path == null ? null : new File(path).getCanonicalPath();
+        } catch (IOException e) {
+            c = null;
+        }
+        if (c == null || !(below(c, writable) || below(c, new String[] {LAYER_CACHE})))
+            throw new SecurityException("xlet-sandbox: a change outside the disc store: " + path);
+    }
+
+    static void checkMutateFile(File f) {
+        checkMutate(f == null ? null : f.getPath());
+    }
+
+    /**
+     * Before a hard or symbolic link is made (bdj_sandbox.c): refused to disc code everywhere, the store included. A
+     * hard link to an outside file has a canonical path inside the store, and a symbolic link made after a check (a
+     * font file swapped for one) could lead out; with neither, a path inside the store stays inside.
+     */
+    static void refuseLink(String what) {
+        if (discCode()) throw new SecurityException("xlet-sandbox: no links from a disc: " + what);
+    }
+
+    /** The natives the classes holding file mutators declare and the host may leave as they are: reads and fd I/O. */
+    private static final String[][] READ_ONLY = {
+        {"java.io.UnixFileSystem", "canonicalize0", "getBooleanAttributes0", "checkAccess0", "getLastModifiedTime0",
+         "getLength0", "getSpace0", "getNameMax0", "initIDs", "list0"},
+        {"sun.nio.fs.UnixNativeDispatcher", "getcwd", "dup", "open0", "close0", "rewind", "getlinelen", "readlink0",
+         "realpath0", "stat0", "lstat0", "fstat0", "fstatat0", "opendir0", "fdopendir", "closedir", "readdir0", "read0",
+         "write0", "access0", "getpwuid", "getgrgid", "getpwnam0", "getgrnam0", "statvfs0", "strerror", "fgetxattr0",
+         "flistxattr", "init"},
+        {"sun.nio.fs.BsdNativeDispatcher", "getfsstat", "fsstatEntry", "endfsstat", "getmntonname0", "initIDs"},
+        {"sun.nio.fs.UnixFileSystem", "bufferedCopy0"},
+        {"sun.nio.fs.BsdFileSystem", "directCopy0"},
+    };
+
+    /**
+     * After the host bound the mutators ({@code hooked}: "class.method"): every native these classes declare is hooked
+     * or known read-only, else the VM start fails (bdj_sandbox.c), so a runtime with a new mutator never plays a disc.
+     * open0, opendir0 and list0 are hooked by the host's first set, which fails the start by itself when one is missing.
+     */
+    static void audit(String[] hooked) {
+        java.util.Set<String> ok = new java.util.HashSet<String>();
+        for (String h : hooked) if (h != null) ok.add(h);
+        for (String[] row : READ_ONLY) {
+            for (int i = 1; i < row.length; i++) ok.add(row[0] + "." + row[i]);
+            Class<?> c;
+            try {
+                c = Class.forName(row[0], false, null);
+            } catch (ClassNotFoundException e) {
+                continue; // a platform without it (the Bsd classes) has nothing there to hook
+            }
+            for (java.lang.reflect.Method m : c.getDeclaredMethods())
+                if (java.lang.reflect.Modifier.isNative(m.getModifiers()) && !ok.contains(row[0] + "." + m.getName()))
+                    throw new IllegalStateException("xlet-sandbox: unhooked file native " + row[0] + "." + m.getName());
+        }
+    }
+
     /** A file disc code names to a layer API that reads it natively (java.awt.Font.createFont): refused outside. */
     public static void checkRead(String path) {
         check(path, false);
@@ -104,7 +170,7 @@ public final class XletSandbox {
         } catch (IOException e) {
             return false;
         }
-        if (under(c, writable) || under(c, new String[] {LAYER_CACHE})) return true;
+        if (under(c, writable) || under(c, new String[] {LAYER_CACHE})) return !hardLinked(c);
         if (write) return false;
         return under(c, readable) || c.equals("/dev/urandom") || c.equals("/dev/random");
     }
@@ -123,6 +189,29 @@ public final class XletSandbox {
         } catch (IOException | NullPointerException e) {
             return "/nonexistent/java.home";
         }
+    }
+
+    /**
+     * A regular file in a writable root with more than one name: a hard link, maybe to a file outside, which a canonical
+     * path cannot tell. Disc code cannot make one (refuseLink); this refuses one made before (by an older build, or a
+     * host bug). Reads the link count without following links ({@code c} is canonical already).
+     */
+    private static boolean hardLinked(String c) {
+        try {
+            java.nio.file.Path p = java.nio.file.Paths.get(c);
+            if (!java.nio.file.Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return false;
+            Object n = java.nio.file.Files.getAttribute(p, "unix:nlink", java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            return !(n instanceof Integer) || (Integer) n > 1;
+        } catch (IOException | RuntimeException e) {
+            return true;
+        }
+    }
+
+    /** strictly under a root: the root itself is not a path disc code may change */
+    private static boolean below(String c, String[] roots) {
+        for (String r : roots)
+            if (c.startsWith(r.endsWith("/") ? r : r + "/")) return true;
+        return false;
     }
 
     private static boolean under(String c, String[] roots) {
@@ -150,8 +239,8 @@ public final class XletSandbox {
         }
     }
 
-    /** Disc code is on this thread's stack, or the thread belongs to an Xlet. */
-    static boolean discCode() {
+    /** Disc code is on this thread's stack, or the thread belongs to an Xlet (public: the layer's image cache asks). */
+    public static boolean discCode() {
         for (ThreadGroup g = Thread.currentThread().getThreadGroup(); g != null; g = g.getParent())
             if (g instanceof BDJThreadGroup) return true;
         return StackWalker.getInstance(java.util.EnumSet.of(StackWalker.Option.RETAIN_CLASS_REFERENCE,

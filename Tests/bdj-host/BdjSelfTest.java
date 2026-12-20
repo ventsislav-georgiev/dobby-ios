@@ -57,6 +57,15 @@ public final class BdjSelfTest {
         store.mkdirs();
         java.io.File outside = new java.io.File(scratch, "outside.txt");
         java.nio.file.Files.write(outside.toPath(), "outside".getBytes("UTF-8"));
+        // links made before the run, as disc code may not make one: a symbolic link and a hard link to the outside file
+        java.nio.file.Path sl = new java.io.File(store, "escape-link").toPath(), hl = new java.io.File(store, "escape-hardlink").toPath();
+        new java.io.File(scratch, "escape-rmdir").mkdirs(); // a directory beside the store, for the removal case
+        java.nio.file.Files.deleteIfExists(sl);
+        java.nio.file.Files.deleteIfExists(hl);
+        java.nio.file.Files.createSymbolicLink(sl, outside.toPath());
+        java.nio.file.Files.createLink(hl, outside.toPath());
+        // the app loads the outside file into the toolkit's per-process image cache first: disc code must not get it
+        check(java.awt.Toolkit.getDefaultToolkit().getImage(outside.getPath()) != null, "sandbox: the host caches an image");
         org.videolan.XletSandbox.confine(new String[] {store.getPath()}, new String[] {bdj.getPath()});
         int port = Integer.parseInt(System.getProperty("dobby.test.port", "0"));
         check(port > 0, "sandbox: the harness listens on a loopback port");
@@ -67,6 +76,13 @@ public final class BdjSelfTest {
                 .invoke(null, store.getPath(), outside.getPath(), port);
             for (String s : lines) check(s.startsWith("PASS "), s.substring(5));
         }
+        // the start-time audit (bdj_sandbox.c): with nothing hooked, the runtime's file mutators must fail it
+        java.lang.reflect.Method audit = org.videolan.XletSandbox.class.getDeclaredMethod("audit", String[].class);
+        audit.setAccessible(true);
+        Throwable refusal = null;
+        try { audit.invoke(null, (Object) new String[0]); } catch (java.lang.reflect.InvocationTargetException e) { refusal = e.getCause(); }
+        check(refusal instanceof IllegalStateException && String.valueOf(refusal.getMessage()).contains("unhooked file native"),
+              "sandbox: the audit refuses a runtime whose file mutators are not hooked" + (refusal == null ? "" : " (" + refusal + ")"));
         // the thread-group rule: JDK-only code (no disc frame on the stack) on a thread in an Xlet's group is disc code
         java.lang.reflect.Constructor<?> k = Class.forName("org.videolan.BDJThreadGroup")
             .getDeclaredConstructor(String.class, Class.forName("org.videolan.BDJXletContext"));

@@ -94,12 +94,16 @@ enum DiscMenuCheck {
         check(!DiscMenuRule.playsMenu(isoMode: "menu", engine: true, opened: I(hdmvMenu: true, bdj: true)), "fallback: HDMV with BD-J")
         check(!DiscMenuRule.playsMenu(isoMode: "menu", engine: true, opened: I(hdmvMenu: false, bdj: false)), "fallback: no menu")
 
-        // #984 gate: BD-J ships off until #985 (BDJGate); with the shipped gate, the host present changes nothing
-        check(!BDJGate.enabled, "the shipped BD-J gate is off (#985 flips it)")
-        check(DiscMenuRule.answerFlags(bdj, engine: true, bdjHost: true) == (false, false), "gate off: the titles answer says bdj false")
-        check(!DiscMenuRule.playsMenu(isoMode: "menu", engine: true, opened: bdj, bdjHost: true), "gate off: a BD-J disc plays the main film")
-        check(DiscMenuRule.playsMenu(isoMode: "menu", engine: true, opened: hdmv, bdjHost: true), "gate off: HDMV menus still play")
-        check(DiscMenuRule.answerFlags(hdmv, engine: true, bdjHost: true) == (true, false), "gate off: HDMV menu row stays")
+        // #985: the shipped gate is on (the sandbox confines the disc code); with the default gate the host decides
+        check(BDJGate.enabled, "the shipped BD-J gate is on (#985)")
+        check(DiscMenuRule.answerFlags(bdj, engine: true, bdjHost: true) == (false, true), "shipped gate: the titles answer offers BD-J with the host")
+        check(DiscMenuRule.playsMenu(isoMode: "menu", engine: true, opened: bdj, bdjHost: true), "shipped gate: a BD-J disc plays its menu with the host")
+        check(!DiscMenuRule.playsMenu(isoMode: "menu", engine: true, opened: bdj), "shipped gate: no host given, a BD-J disc plays the main film")
+        // the gate turned off still turns BD-J off whole, HDMV untouched
+        check(DiscMenuRule.answerFlags(bdj, engine: true, bdjHost: true, gate: false) == (false, false), "gate off: the titles answer says bdj false")
+        check(!DiscMenuRule.playsMenu(isoMode: "menu", engine: true, opened: bdj, bdjHost: true, gate: false), "gate off: a BD-J disc plays the main film")
+        check(DiscMenuRule.playsMenu(isoMode: "menu", engine: true, opened: hdmv, bdjHost: true, gate: false), "gate off: HDMV menus still play")
+        check(DiscMenuRule.answerFlags(hdmv, engine: true, bdjHost: true, gate: false) == (true, false), "gate off: HDMV menu row stays")
     }
 
     static func px(_ c: DiscMenuCanvas, _ x: Int, _ y: Int) -> [UInt8] { let at = (y * c.width + x) * 4; return Array(c.px[at..<(at + 4)]) }
