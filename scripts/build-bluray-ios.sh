@@ -1,0 +1,149 @@
+#!/bin/bash
+# #978 (Blu-ray HDMV menus on iOS): builds Vendor/Bluray.xcframework from the sources pinned in
+# bluray-ios.lock (libbluray and libudfread, the same releases as the Linux build).
+#
+#   Bluray.xcframework   a DYNAMIC framework for iOS device (arm64) and iOS simulator (arm64):
+#                        libbluray as a shared library with libudfread linked into it, plus the
+#                        public headers (bluray.h, keys.h, overlay.h) and a module map (`import Bluray`).
+#
+# Both libraries are LGPL-2.1-or-later. The app embeds Bluray.framework as its own dylib (the same
+# route as FFmpeg, which the app gets as dynamic frameworks through KSPlayer's FFmpegKit), so a user
+# can rebuild the framework from these sources, changed or not, and put it into the app bundle in
+# place of ours. See ThirdPartyNotices/libbluray.txt.
+#
+# Configured for HDMV only: BD-J off (no jar; the library's JVM loader finds no JVM and reports a
+# BD-J disc as not handled, which the app plays as its main film), no libxml2 (metadata), no
+# fontconfig and no freetype. freetype only draws TextST text subtitles into the overlay; PG
+# (bitmap) subtitles reach the player in the TS and are drawn there, so TextST is not drawn in
+# disc-menu playback. AACS and BD+ are not built or bundled (libbluray only dlopens them).
+#
+# Needs Xcode, meson (1.2 or later) and ninja. A second run with the same lock is a no-op (the stamp holds the
+# lock's and this script's sha). Work folder: $BLURAY_IOS_WORK (default bluray-ios/, gitignored).
+#
+# Usage: scripts/build-bluray-ios.sh            build (or confirm the cache) and verify
+#        scripts/build-bluray-ios.sh --verify   only verify an existing output
+set -euo pipefail
+cd "$(dirname "$0")/.."
+lock() { sed -n "s/^$1=//p" bluray-ios.lock; }
+UDF_URL=$(lock udfread_url) UDF_SHA=$(lock udfread_sha256)
+BD_URL=$(lock bluray_url) BD_SHA=$(lock bluray_sha256) BD_VERSION=$(lock bluray_version)
+IOS_MIN=$(lock ios_min)
+WORK="${BLURAY_IOS_WORK:-$PWD/bluray-ios}"
+OUT="$PWD/Vendor/Bluray.xcframework"
+STAMP="$WORK/.stamp"
+LOCK_SHA=$(cat bluray-ios.lock scripts/build-bluray-ios.sh scripts/bluray-ios-patches/*.patch | /usr/bin/shasum -a 256 | cut -c1-64)
+die() { echo "build-bluray-ios: $*" >&2; exit 1; }
+log() { echo "build-bluray-ios: $*"; }
+fetch() {  # url sha256 dest
+  [ -f "$3" ] && [ "$(/usr/bin/shasum -a 256 "$3" | cut -c1-64)" = "$2" ] && return 0
+  mkdir -p "$(dirname "$3")"
+  /usr/bin/curl -fsSL --retry 3 -o "$3.part" "$1"
+  [ "$(/usr/bin/shasum -a 256 "$3.part" | cut -c1-64)" = "$2" ] || die "sha256 mismatch for $1"
+  mv "$3.part" "$3"
+}
+unpack() {  # tarball dest-dir
+  rm -rf "${2:?}" && mkdir -p "$2"
+  /usr/bin/tar -xf "$1" -C "$2" --strip-components 1
+}
+sdk_of() { case $1 in ios) echo iphoneos ;; ios-sim) echo iphonesimulator ;; esac; }
+min_flag() { case $1 in ios) echo "-mios-version-min=$IOS_MIN" ;; ios-sim) echo "-mios-simulator-version-min=$IOS_MIN" ;; esac; }
+cross_file() {  # slice -> meson cross file path
+  local slice=$1 sdk cc sub f="$WORK/cross-$1.ini"
+  sdk=$(xcrun --sdk "$(sdk_of "$slice")" --show-sdk-path)
+  cc=$(xcrun --sdk "$(sdk_of "$slice")" -f clang)
+  sub=$( [ "$slice" = ios ] && echo ios || echo ios-simulator )
+  cat > "$f" <<INI
+[binaries]
+c = ['$cc', '-arch', 'arm64', '-isysroot', '$sdk', '$(min_flag "$slice")']
+ar = '$(xcrun -f ar)'
+strip = '$(xcrun -f strip)'
+pkg-config = 'pkg-config'
+[built-in options]
+c_link_args = ['-Wl,-headerpad_max_install_names']
+[properties]
+needs_exe_wrapper = true
+[host_machine]
+system = 'darwin'
+subsystem = '$sub'
+kernel = 'xnu'
+cpu_family = 'aarch64'
+cpu = 'arm64'
+endian = 'little'
+INI
+  echo "$f"
+}
+build_slice() {  # slice: libudfread (static) into libbluray (shared), installed under $WORK/prefix/<slice>
+  local slice=$1 prefix="${WORK:?}/prefix/$1" build="${WORK:?}/build/$1" cross
+  cross=$(cross_file "$slice")
+  rm -rf "${prefix:?}" "${build:?}" && mkdir -p "$build"
+  ( meson setup "$build/udf" "$WORK/src/libudfread" --cross-file "$cross" --prefix "$prefix" \
+      --libdir lib --buildtype release -Ddefault_library=static -Denable_examples=false \
+    && ninja -C "$build/udf" install \
+    && PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" meson setup "$build/bd" "$WORK/src/libbluray" \
+      --cross-file "$cross" --prefix "$prefix" --libdir lib --buildtype release -Ddefault_library=shared \
+      -Denable_docs=false -Denable_tools=false -Denable_devtools=false -Denable_examples=false \
+      -Dbdj_jar=disabled -Dembed_udfread=false -Dfontconfig=disabled -Dfreetype=disabled -Dlibxml2=disabled \
+    && ninja -C "$build/bd" install ) > "$WORK/logs/$slice.log" 2>&1 \
+    || die "$slice failed: $WORK/logs/$slice.log"
+}
+framework() {  # slice -> $WORK/fw/<slice>/Bluray.framework
+  local slice=$1 prefix="$WORK/prefix/$1" fw="${WORK:?}/fw/$1/Bluray.framework" lib plat
+  lib=$(ls "$prefix"/lib/libbluray.*.dylib | head -1)
+  [ -f "$lib" ] || die "no libbluray dylib for $slice"
+  rm -rf "${fw:?}" && mkdir -p "$fw/Headers" "$fw/Modules"
+  cp "$lib" "$fw/Bluray"
+  install_name_tool -id @rpath/Bluray.framework/Bluray "$fw/Bluray"
+  # libudfread is linked in statically: the dylib must not load it from anywhere else.
+  if otool -L "$fw/Bluray" | grep -q udfread; then die "$slice links libudfread dynamically"; fi
+  cp "$prefix"/include/libbluray/{bluray.h,keys.h,overlay.h,bluray-version.h} "$fw/Headers/"
+  printf '%s\n' '#include "bluray-version.h"' '#include "bluray.h"' '#include "keys.h"' '#include "overlay.h"' > "$fw/Headers/Bluray.h"
+  printf '%s\n' 'framework module Bluray {' '  umbrella header "Bluray.h"' '  export *' '}' > "$fw/Modules/module.modulemap"
+  plat=$( [ "$slice" = ios ] && echo iPhoneOS || echo iPhoneSimulator )
+  cat > "$fw/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleExecutable</key><string>Bluray</string>
+<key>CFBundleIdentifier</key><string>org.videolan.libbluray</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleName</key><string>Bluray</string>
+<key>CFBundlePackageType</key><string>FMWK</string>
+<key>CFBundleShortVersionString</key><string>$BD_VERSION</string>
+<key>CFBundleVersion</key><string>$BD_VERSION</string>
+<key>CFBundleSupportedPlatforms</key><array><string>$plat</string></array>
+<key>MinimumOSVersion</key><string>$IOS_MIN</string>
+</dict></plist>
+PLIST
+}
+verify() {
+  [ -f "$OUT/Info.plist" ] || die "no $OUT"
+  local bin n=0
+  for bin in "$OUT"/*/Bluray.framework/Bluray; do
+    lipo -archs "$bin" | grep -qx arm64 || die "$bin is not arm64"
+    nm -gU "$bin" | grep -q ' _bd_open_files$' || die "$bin has no bd_open_files"
+    nm -gU "$bin" | grep -q ' _udfread_open_input$' || die "$bin has no libudfread"
+    n=$((n + 1))
+  done
+  [ "$n" = 2 ] || die "want 2 slices in $OUT, found $n"
+  log "ok: $OUT"
+}
+[ "${1:-}" = --verify ] && { verify; exit 0; }
+if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$LOCK_SHA" ] && [ -d "$OUT" ]; then verify; exit 0; fi
+command -v meson >/dev/null && command -v ninja >/dev/null || die "needs meson and ninja (brew install meson ninja)"
+mkdir -p "$WORK/dl" "$WORK/logs"
+fetch "$UDF_URL" "$UDF_SHA" "$WORK/dl/libudfread.tar.xz"
+fetch "$BD_URL" "$BD_SHA" "$WORK/dl/libbluray.tar.xz"
+unpack "$WORK/dl/libudfread.tar.xz" "$WORK/src/libudfread"
+unpack "$WORK/dl/libbluray.tar.xz" "$WORK/src/libbluray"
+# scripts/bluray-ios-patches: what the pinned release gets wrong for an iOS target; each says why.
+for p in scripts/bluray-ios-patches/*.patch; do
+  /usr/bin/patch -p1 -N -s -d "$WORK/src/libbluray" < "$p" || die "patch $(basename "$p") does not apply"
+done
+for s in ios ios-sim; do log "building $s"; build_slice "$s"; framework "$s"; done
+rm -rf "${OUT:?}" && mkdir -p "$(dirname "$OUT")"
+xcodebuild -create-xcframework -framework "$WORK/fw/ios/Bluray.framework" \
+  -framework "$WORK/fw/ios-sim/Bluray.framework" -output "$OUT" > "$WORK/logs/xcframework.log" 2>&1 \
+  || die "xcframework failed: $WORK/logs/xcframework.log"
+echo "$LOCK_SHA" > "$STAMP"
+verify

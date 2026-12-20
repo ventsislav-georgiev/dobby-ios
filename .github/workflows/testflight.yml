@@ -191,6 +191,13 @@ jobs:
       - name: Install xcodegen
         run: brew install xcodegen
 
+      # #978: Vendor/Bluray.xcframework (libbluray + libudfread, LGPL, embedded as a dynamic
+      # framework) is built here from the sources pinned in bluray-ios.lock; nothing prebuilt.
+      - name: Build libbluray for iOS
+        run: |
+          brew install meson ninja
+          scripts/build-bluray-ios.sh
+
       - name: Generate Xcode project
         run: xcodegen generate
 

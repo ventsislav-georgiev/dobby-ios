@@ -59,6 +59,12 @@ targets:
       # (gitignored, sha256-pinned in core-package.lock). Linked, never embedded.
       - framework: Vendor/YtCore.xcframework
         embed: false
+      # #978: libbluray (HDMV disc menus), built by scripts/build-bluray-ios.sh. LGPL: a dynamic
+      # framework, embedded, so it can be replaced in the bundle (ThirdPartyNotices/libbluray.txt).
+      # iOS only (the build has no macOS slice); Dobby/Disc/DiscMenu.swift checks canImport(Bluray).
+      - framework: Vendor/Bluray.xcframework
+        embed: true
+        destinationFilters: [iOS]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: eu.illegible.dobbyios
