@@ -76,6 +76,13 @@ public final class BdjSelfTest {
                 .invoke(null, store.getPath(), outside.getPath(), port);
             for (String s : lines) check(s.startsWith("PASS "), s.substring(5));
         }
+        // the start-time audit (bdj_sandbox.c): with nothing hooked, the runtime's file mutators must fail it
+        java.lang.reflect.Method audit = org.videolan.XletSandbox.class.getDeclaredMethod("audit", String[].class);
+        audit.setAccessible(true);
+        Throwable refusal = null;
+        try { audit.invoke(null, (Object) new String[0]); } catch (java.lang.reflect.InvocationTargetException e) { refusal = e.getCause(); }
+        check(refusal instanceof IllegalStateException && String.valueOf(refusal.getMessage()).contains("unhooked file native"),
+              "sandbox: the audit refuses a runtime whose file mutators are not hooked" + (refusal == null ? "" : " (" + refusal + ")"));
         // the thread-group rule: JDK-only code (no disc frame on the stack) on a thread in an Xlet's group is disc code
         java.lang.reflect.Constructor<?> k = Class.forName("org.videolan.BDJThreadGroup")
             .getDeclaredConstructor(String.class, Class.forName("org.videolan.BDJXletContext"));
