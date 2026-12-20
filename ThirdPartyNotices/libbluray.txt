@@ -20,6 +20,15 @@ sources, run the script, and replace Frameworks/Bluray.framework in the app bund
 result (then re-sign the bundle); the app calls only the public libbluray API (bluray.h,
 keys.h, overlay.h).
 
+The BD-J layer: BD-J disc menus run libbluray's own Java code (the BD-J classes of the release above, with
+the patches in BDJHost/layer/patches/ and BDJHost/layer/ios-patches/, plus the host glue in BDJHost/layer/shim,
+art and ios), compiled by scripts/build-bdj-layer-ios.sh into Resources/bdj/layer-native.jar. The jar also
+holds ASM 5.0.4 from libbluray's contrib/asm (BSD license, ASM.txt). To use a modified version, change the
+Java sources, run the script and replace that jar in the app bundle (then re-sign the bundle).
+
+The corresponding source, the build scripts, the pinned versions and the patch folders are listed in
+ThirdPartyNotices/SOURCE.txt (public repository github.com/ventsislav-georgiev/dobby-ios).
+
 ----------------------------------------------------------------------
 
                   GNU LESSER GENERAL PUBLIC LICENSE
