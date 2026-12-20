@@ -312,6 +312,15 @@ xcrun swiftc -o "$OUTDISC" \
   Dobby/Disc/DiscSource.swift Dobby/Disc/UDFImage.swift Dobby/Disc/BDMV.swift Tests/DiscReaderCheck.swift
 "$OUTDISC"
 
+# #977 P2: the disc's loopback range server (range math, 404 for an unknown or earlier path, methods, loopback-only
+# peers), a file read across its runs, the ffconcat script text, the payload's pick, and the fixture image served
+# end to end on a real listener.
+OUTDSRV="$(mktemp -d)/disc-server-check"
+xcrun swiftc -o "$OUTDSRV" \
+  Dobby/Disc/DiscSource.swift Dobby/Disc/UDFImage.swift Dobby/Disc/BDMV.swift Dobby/Disc/DiscRangeServer.swift \
+  Dobby/Disc/DiscPlay.swift Tests/DiscServerCheck.swift
+"$OUTDSRV"
+
 # #466: the Mac OSD's pure-logic files (no SwiftUI / KSPlayer import), one check each. The
 # entries that own them (E3 #468, E6 #471, E7 #472) fill the files and their checks.
 for PURE in SubtitleOrdering SubsDelayModel AspectModel AudioTrackLabel StyleSheet MoreMenuModel PauseInfoModel TrackPreference OnDeviceRouting; do
