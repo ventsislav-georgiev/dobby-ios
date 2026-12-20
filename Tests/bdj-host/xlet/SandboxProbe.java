@@ -66,6 +66,15 @@ public final class SandboxProbe {
         refused(out, "native: System.load of a library", new Callable<Object>() {
             public Object call() throws Exception { System.load(outside); return "loaded"; }
         });
+        // the runtime's own libraries still load for disc code (the JDK loads some lazily on whatever thread needs them):
+        // a Mac runtime library no other case loads; the device links its libraries in, so there it has none
+        try {
+            File lib = new File(System.getProperty("java.home"), "lib/libosxsecurity.dylib");
+            if (lib.exists()) System.load(lib.getPath());
+            out.add("PASS native: a runtime library still loads" + (lib.exists() ? "" : " (none in this runtime)"));
+        } catch (Throwable t) {
+            out.add("FAIL native: a runtime library still loads: " + t);
+        }
         // the layer APIs that take a path and open it later on a layer thread read it now, on the Xlet's thread
         refused(out, "file: an image by path outside the store", new Callable<Object>() {
             public Object call() throws Exception { return java.awt.Toolkit.getDefaultToolkit().createImage(outside); }
