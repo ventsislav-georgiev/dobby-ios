@@ -15,8 +15,13 @@ repository from the source below, with the patches in scripts/jdk-ios-patches/ a
 License: GNU General Public License, version 2, with the Classpath Exception (class library) and
 GNU General Public License, version 2 (HotSpot), as stated in the LICENSE, ASSEMBLY_EXCEPTION and
 ADDITIONAL_LICENSE_INFO files reproduced below. The complete corresponding source is the archive
-above plus the build script and patches in this repository; it is also available on request for at least
-three years from the date the app was distributed.
+above plus the build script and patches in this repository; see ThirdPartyNotices/SOURCE.txt for where it is (public repository
+github.com/ventsislav-georgiev/dobby-ios, pinned versions, patches). It is also available on request for at
+least three years from the date the app was distributed.
+
+The runtime image carries the notices of the third-party code inside java.base (ICU, Unicode, CLDR, the public
+suffix list, siphash, c-libutl) in the app bundle under lib/legal/java.base. libffi is under the MIT license
+(libffi.txt). java.xml and java.logging are part of the same OpenJDK source and license.
 
 Copyright (c) Oracle and/or its affiliates, and other contributors to the OpenJDK project.
 

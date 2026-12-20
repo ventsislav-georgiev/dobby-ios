@@ -1,0 +1,33 @@
+Where to get the source of the open-source code in Dobby for iPhone and iPad
+============================================================================
+
+Dobby's iOS build files are public:
+
+  https://github.com/ventsislav-georgiev/dobby-ios   (github.com/ventsislav-georgiev/dobby-ios)
+
+For the parts of the app that are licensed under the GNU GPL or LGPL (OpenJDK, libbluray, libudfread, and the
+libbluray Java code in the BD-J layer jar), the corresponding source is the upstream release named in the pinned
+lock file, plus the build script and patches below, all in that repository. Nothing is built from a source that
+is not listed here.
+
+OpenJDK (GPLv2 with the Classpath Exception): HotSpot Zero interpreter, java.base, java.logging, java.xml
+  pins:     jdk-ios.lock (jdk_repo, jdk_rev, jdk_sha256)
+  build:    scripts/build-jdk-ios.sh
+  patches:  scripts/jdk-ios-patches/
+libffi (MIT), linked into the Java runtime
+  pins:     jdk-ios.lock (ffi_repo, ffi_tag, ffi_sha256)
+  build:    scripts/build-jdk-ios.sh
+libbluray and libudfread (LGPL 2.1 or later), in Frameworks/Bluray.framework
+  pins:     bluray-ios.lock (bluray_url, bluray_sha256, udfread_url, udfread_sha256)
+  build:    scripts/build-bluray-ios.sh
+  patches:  scripts/bluray-ios-patches/ (C patches), scripts/bluray-ios-patches/bdj-java/ (Java patches)
+BD-J layer jar (libbluray Java code, LGPL 2.1 or later; ASM, BSD, see ASM.txt)
+  pins:     bdj-layer.lock (and the libbluray tarball in bluray-ios.lock)
+  build:    scripts/build-bdj-layer-ios.sh
+  sources:  BDJHost/layer/shim, BDJHost/layer/art, BDJHost/layer/ios
+  patches:  BDJHost/layer/patches/, BDJHost/layer/ios-patches/
+
+Each notice file in this folder names the exact release and sha256 of the upstream archive. The libbluray
+Frameworks/Bluray.framework can be replaced in the app bundle with a rebuilt one; the layer jar and the
+Java runtime are rebuilt by the scripts above. The source is also available on request for at least three years
+from the date the app was distributed.
