@@ -349,8 +349,8 @@ if "DiscMenuRule.playsMenu(isoMode: r.isoMode, engine: DiscMenuRule.engine, open
     fail("the coordinator must open the menu only by DiscMenuRule.playsMenu")
 if 'if req.disc.isoMode == "menu" {' not in coord or "self.startDiscMenu(menu.session, url: menu.url, req: req)" not in coord:
     fail("a menu payload must try the menu before the main film")
-if "DiscMenuRule.answerFlags(await menuInfo(disc), engine: DiscMenuRule.engine)" not in play:
-    fail("the titles answer's menu flags must come from DiscMenuRule.answerFlags")
+if "DiscMenuRule.answerFlags(await menuInfo(disc), engine: DiscMenuRule.engine, bdjHost: DiscMenuRule.bdjHost)" not in play:
+    fail("the titles answer's menu flags must come from DiscMenuRule.answerFlags, bdj from the BD-J host (#984)")
 if "        if discMenuKey(key) { return true }" not in ctl or "DiscMenuInput.keyGoesToMenu(nav, live: pb.discMenu != nil," not in ctl:
     fail("the key router must send keys to a live menu by DiscMenuInput.keyGoesToMenu")
 if "DiscMenuInput.tapGoesToMenu(live: playback.discMenu != nil, overlayShown: playback.discMenuOverlay != nil," not in bar:
