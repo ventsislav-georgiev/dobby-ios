@@ -66,20 +66,20 @@ Unset (the default) is upstream behaviour. Applies after 0001-0003 with `patch -
  #if defined(_WIN32) && !defined(HAVE_BDJ_J2ME)
  static void *_load_dll(const wchar_t *lib_path, const wchar_t *dll_search_path)
  {
-@@ -445,6 +493,13 @@
+@@ -444,6 +492,13 @@
+     const char *java_home = NULL;
      unsigned    path_ind;
      void       *handle = NULL;
- 
++
 +    /* Dobby (patch 0004): a VM linked into the application overrides everything else */
 +    if (embedded_create_vm) {
 +        BD_DEBUG(DBG_BDJ, "Using the JVM linked into the application\n");
 +        *p_java_home = app_java_home;
 +        return EMBEDDED_JVM;
 +    }
-+
+ 
      /* Application provided JAVA_HOME overrides everything else */
      if (app_java_home) {
-         BD_DEBUG(DBG_BDJ, "Using application-provided JAVA_HOME '%s'\n", app_java_home);
 @@ -801,7 +856,7 @@
          BD_DEBUG(DBG_BDJ | DBG_CRIT, "BD-J check: Failed to load JVM library\n");
          return BDJ_CHECK_NO_JVM;
@@ -115,15 +115,6 @@ Unset (the default) is upstream behaviour. Applies after 0001-0003 with `patch -
 +    java_9 = !!_jvm_dlsym(jvm_lib, "JVM_DefineModule");
      if (java_9) {
          BD_DEBUG(DBG_BDJ, "Detected Java 9 or later JVM\n");
-     }
-@@ -1067,7 +1122,7 @@
-     /* On macOS we need to load libjli to workaround a bug where the wrong
-      * version would be used: https://bugs.openjdk.java.net/browse/JDK-7131356
-      */
--    void* jli_lib = _load_jli_macos();
-+    void* jli_lib = embedded_create_vm ? NULL : _load_jli_macos(); /* Dobby (patch 0004) */
-     if (!jli_lib) {
-         BD_DEBUG(DBG_BDJ, "Wasn't able to load JLI\n");
      }
 @@ -1084,7 +1139,7 @@
  
