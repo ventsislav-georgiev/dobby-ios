@@ -5265,3 +5265,49 @@ if init.count("NSWindow.dobbyShowTitlebarInFullScreen()") != 1:
 print("PASS: the title bar KSPlayer hides comes back when the player goes and on every full-screen entry, "
       "and in full screen it auto-hides with the menu bar (#720)")
 FULLSCREENTITLEBARPY
+
+# #988: on iPhone and iPad the player hides the status bar and auto-hides the home indicator while
+# it is up, and gives both back when it closes. Both are preferences of PlayerView's root, in its
+# iOS branch (the Mac keeps its own window full screen, #720), and nothing else in the app sets
+# them, so they lapse with the player: ContentView only mounts PlayerView while a play is active.
+# UIRequiresFullScreen stays unset (deprecated in iPadOS 26 and it would end multitasking).
+python3 - <<'FULLSCREENPLAYBACKPY'
+import glob
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+
+def fail(msg):
+    sys.stderr.write("FAIL: %s (#988)\n" % msg)
+    sys.exit(1)
+
+view = strip_swift(open("Dobby/Playback/PlayerView.swift").read(), "PlayerView.swift")
+content = strip_swift(open("Dobby/ContentView.swift").read(), "ContentView.swift")
+body = view[view.index("    var body: some View {\n"):]
+body = body[:body.index("\n    }\n")]
+tail = body[body.index("        .onChange(of: sliderTouch)"):]
+ios = tail[tail.index("        #if os(iOS)\n"):]
+ios = ios[:ios.index("        #endif\n")]
+for line, what in [("        .statusBarHidden(true)\n", "the player root must hide the status bar"),
+                   ("        .persistentSystemOverlays(.hidden)\n", "the player root must auto-hide the home indicator")]:
+    if ios.count(line) != 1:
+        fail(what + " in its iOS branch: expected exactly one %r" % line.strip())
+everywhere = {}
+for path in glob.glob("Dobby/**/*.swift", recursive=True):
+    s = strip_swift(open(path).read(), path)
+    for token in ("statusBarHidden", "statusBar(hidden", "persistentSystemOverlays",
+                  "prefersStatusBarHidden", "prefersHomeIndicatorAutoHidden", "toolbarVisibility"):
+        everywhere[token] = everywhere.get(token, 0) + s.count(token)
+if everywhere["statusBarHidden"] != 1 or everywhere["persistentSystemOverlays"] != 1:
+    fail("only the player root may hide the status bar or the home indicator, or the page loses them too")
+if any(everywhere[t] for t in ("statusBar(hidden", "prefersStatusBarHidden", "prefersHomeIndicatorAutoHidden",
+                               "toolbarVisibility")):
+    fail("a second status bar or home indicator setting outside the player root")
+if ("            if let url = playback.playURL, playback.request != nil {\n"
+        "                PlayerView(url: url,") not in content:
+    fail("ContentView must mount PlayerView only while a play is active, so the overlays come back on close")
+for path in ["project.yml", "Dobby/Info.plist"]:
+    if "UIRequiresFullScreen" in open(path).read():
+        fail("%s sets UIRequiresFullScreen: it is deprecated in iPadOS 26 and ends multitasking" % path)
+print("PASS: the player hides the status bar and the home indicator on iOS while it is up, and only it (#988)")
+FULLSCREENPLAYBACKPY
