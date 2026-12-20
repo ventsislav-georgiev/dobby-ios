@@ -10,8 +10,8 @@ import Foundation
 // Linux host feeds mpv. The menu's graphics come through the overlay callback into a DiscMenuCanvas; every flush
 // hands its image to `onOverlay` on the main queue. Keys and taps go to bd_user_input / bd_mouse_select.
 // Every libbluray call is made on the session's own threads or under `lock`, never on Swift concurrency's pool.
-final class DiscMenuSession: @unchecked Sendable {
-    struct Info: Equatable { let hdmvMenu: Bool; let bdj: Bool }
+final class DiscMenuSession: DiscMenuControl, @unchecked Sendable {
+    typealias Info = DiscMenuRule.Info
 
     private let files: DiscMenuFiles
     private let filesRef: Unmanaged<DiscMenuFiles>
@@ -52,14 +52,15 @@ final class DiscMenuSession: @unchecked Sendable {
 
     /// The Linux host's ready rule: an HDMV first play or top menu on a disc with no BD-J.
     static func info(_ di: BLURAY_DISC_INFO) -> Info {
-        let fp = di.first_play_supported != 0 && di.first_play != nil && di.first_play.pointee.bdj == 0
-        let tm = di.top_menu_supported != 0 && di.top_menu != nil && di.top_menu.pointee.bdj == 0
-        return Info(hdmvMenu: (fp || tm) && di.bdj_detected == 0, bdj: di.bdj_detected != 0)
+        let fp: UnsafePointer<BLURAY_TITLE>? = di.first_play, tm: UnsafePointer<BLURAY_TITLE>? = di.top_menu
+        return DiscMenuRule.info(firstPlay: di.first_play_supported != 0 && fp != nil, firstPlayBdj: (fp?.pointee.bdj ?? 0) != 0,
+                                 topMenu: di.top_menu_supported != 0 && tm != nil, topMenuBdj: (tm?.pointee.bdj ?? 0) != 0,
+                                 bdjDetected: di.bdj_detected != 0)
     }
 
     /// Starts the menu play into a new FIFO; its file URL for the player, nil when it cannot start.
     func start(folder: URL) -> URL? {
-        guard let bd, info.hdmvMenu else { return nil }
+        guard let bd, DiscMenuRule.playsMenu(isoMode: "menu", engine: true, opened: info) else { return nil }
         let fifo = folder.appendingPathComponent("dobby-menu-\(UUID().uuidString.lowercased()).ts")
         guard mkfifo(fifo.path, 0o600) == 0 else { return nil }
         let me = Unmanaged.passUnretained(self).toOpaque()

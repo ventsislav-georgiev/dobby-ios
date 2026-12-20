@@ -129,6 +129,74 @@ final class PlaybackCoordinator: ObservableObject {
     @Published private(set) var discURL: URL?
     private var discTask: Task<Void, Never>?
 
+    // #978: a live HDMV disc menu (DiscMenuSession through libbluray, iOS only): its overlay for the menu layer,
+    // whether the disc offers a pop-up now, and the Back rule (the disc's menu first, a second Back leaves).
+    @Published private(set) var discMenu: DiscMenuControl?
+    @Published private(set) var discMenuOverlay: CGImage?
+    @Published private(set) var discMenuPopup = false
+    private var discMenuBack = DiscMenuBack()
+
+    /// Opens the disc with libbluray and starts its menu into a FIFO; nil (the main-film fallback) when the engine
+    /// is not linked, libbluray cannot open the disc, or the disc is not an HDMV one (BD-J).
+    private static func openDiscMenu(_ r: DiscPlay.Request, folder: URL,
+                                     headers: [String: String]) async -> (session: DiscMenuControl, url: URL)? {
+        #if canImport(Bluray)
+        guard let disc = try? await DiscPlay.open(r, makeSource: { HTTPRangeSource(urls: $0, headers: headers) }),
+              let s = await DiscMenuSession.make(disc) else { return nil }
+        guard DiscMenuRule.playsMenu(isoMode: r.isoMode, engine: DiscMenuRule.engine, opened: s.info),
+              let url = s.start(folder: folder) else { s.stop(); return nil }
+        return (s, url)
+        #else
+        return nil
+        #endif
+    }
+
+    private func startDiscMenu(_ s: DiscMenuControl, url: URL, req: PlayNativePayload) {
+        discMenu = s
+        discMenuBack = DiscMenuBack()
+        discURL = url
+        s.onOverlay = { [weak self] img in MainActor.assumeIsolated { self?.discMenuOverlay = img } }
+        s.onPopup = { [weak self] on in MainActor.assumeIsolated { self?.discMenuPopup = on } }
+        s.onEnd = { [weak self, weak s] reason in
+            MainActor.assumeIsolated {
+                guard let self, let s, self.discMenu === s else { return }
+                self.mark("disc menu end reason=\(reason)")
+                // An encrypted or broken disc ends as one the page cannot play; a normal end reaches the player
+                // as the FIFO's end of file.
+                guard reason == "encrypted" || reason == "error" else { return }
+                self.emit("dobbyNativePlaybackEnded", completed: false, extra: ["errorCode": DiscPlay.errorCode])
+                self.clear()
+            }
+        }
+        mark("disc open menu")
+        open(req)
+    }
+
+    /// A menu key (remote, keyboard, controller); false when no menu plays, so the key keeps its player meaning.
+    func discMenuNav(_ nav: DiscMenuNav) -> Bool {
+        guard let s = discMenu else { return false }
+        switch discMenuBack.handle(nav) {
+        case .key(let k): s.key(k)
+        case .leave: stop()
+        }
+        return true
+    }
+
+    /// A tap at `point` of a `view`-sized picture: the menu button there.
+    func discMenuTap(_ point: CGPoint, view: CGSize) {
+        guard let s = discMenu else { return }
+        let plane = s.planeSize == .zero ? DiscMenuInput.plane : s.planeSize
+        guard let p = DiscMenuInput.planePoint(point, view: view, plane: plane) else { return }
+        discMenuBack.tapped()
+        s.tap(x: p.x, y: p.y)
+    }
+
+    /// The More menu's "Pop-up menu" row.
+    func discMenuPopupPress() {
+        discMenuBack.tapped()
+        discMenu?.popup()
+    }
+
     /// Resolved playable URL for the current request.
     var playURL: URL? {
         if let discURL { return discURL }
@@ -163,6 +231,17 @@ final class PlaybackCoordinator: ObservableObject {
         let folder = FileManager.default.temporaryDirectory
         discTask = Task { [weak self] in
             do {
+                // #978: "Disc menu" plays libbluray's HDMV menu; a disc it cannot open, or a BD-J one, plays the
+                // main film below (the payload's isoMode "menu" reads as the main title there).
+                if req.disc.isoMode == "menu" {
+                    let menu = await Self.openDiscMenu(req.disc, folder: folder, headers: headers)
+                    guard let self, !Task.isCancelled, self.activeRef == req.ref else { menu?.session.stop(); return }
+                    if let menu {
+                        self.startDiscMenu(menu.session, url: menu.url, req: req)
+                        return
+                    }
+                    self.mark("disc menu fallback main")
+                }
                 let url = try await DiscPlay.prepare(req.disc, server: .shared, folder: folder) {
                     HTTPRangeSource(urls: $0, headers: headers)
                 }
@@ -181,6 +260,11 @@ final class PlaybackCoordinator: ObservableObject {
 
     /// The disc play's routes and its concat script go with it.
     private func dropDisc() {
+        discMenu?.stop()
+        discMenu = nil
+        discMenuOverlay = nil
+        discMenuPopup = false
+        discMenuBack = DiscMenuBack()
         if let u = discURL, u.isFileURL { try? FileManager.default.removeItem(at: u) }
         discURL = nil
         DiscRangeServer.shared.clear()
@@ -252,7 +336,7 @@ final class PlaybackCoordinator: ObservableObject {
         options.referer = AppConfig.serverURL?.absoluteString
         // Resume: native demuxer seek for the FFmpeg/ME path (MKV etc). AVPlayer (HLS/
         // MP4) ignores this, so onStateChanged also seeks manually at readyToPlay.
-        options.startPlayTime = req.startSeconds
+        options.startPlayTime = discMenu == nil ? req.startSeconds : 0   // #978: a menu FIFO cannot seek
         options.audioPriority = TrackPreference.priority(req.preferredAudioLang, deviceLanguage: Self.deviceLanguage)
         // #586: KSPlayer's own fallback (the first enabled embedded track, a second after
         // readyToPlay) is an auto-pick too, so it runs only in on mode. Set per open: one shared object.
@@ -264,7 +348,7 @@ final class PlaybackCoordinator: ObservableObject {
         // #977: a disc is FFmpeg-only too: its ffconcat script needs the concat demuxer's `safe` at 0 (the entries
         // are http URLs, which safe mode refuses). Set per open, cleared for every other play: one shared object.
         KSOptions.firstPlayerType = req.isAdaptivePair || discURL != nil ? KSMEPlayer.self : KSAVPlayer.self
-        options.formatContextOptions["safe"] = discURL?.isFileURL == true ? 0 : nil
+        options.formatContextOptions["safe"] = discURL?.isFileURL == true && discMenu == nil ? 0 : nil
         activeRef = req.ref
         request = req
         loadArtwork(req)

@@ -247,8 +247,9 @@ enum BDMV {
 
     // MARK: The titles answer
 
-    /// The discTitles bridge answer, the Android wrapper's shape (BdmvTitles.titlesJson). No menus play on iOS
-    /// yet (#978), so both menu flags stay false and the chooser offers Main film, Title N and Largest.
+    /// The discTitles bridge answer, the Android wrapper's shape (BdmvTitles.titlesJson). Built here with
+    /// both menu flags false; DiscTitlesBridge.answer sets hdmvMenu where the menu engine is linked (#978), and bdj
+    /// stays false on iOS, so the chooser offers Disc menu (HDMV only), Main film, Title N and Largest.
     struct TitlesAnswer: Codable, Equatable {
         struct Title: Codable, Equatable { let playlist: Int; let durationMs: Int; let chapters: Int; let clips: Int; let main: Bool }
         let titles: [Title]

@@ -318,8 +318,40 @@ xcrun swiftc -o "$OUTDISC" \
 OUTDSRV="$(mktemp -d)/disc-server-check"
 xcrun swiftc -o "$OUTDSRV" \
   Dobby/Disc/DiscSource.swift Dobby/Disc/UDFImage.swift Dobby/Disc/BDMV.swift Dobby/Disc/DiscRangeServer.swift \
-  Dobby/Disc/DiscPlay.swift Tests/DiscServerCheck.swift
+  Dobby/Disc/DiscPlay.swift Dobby/Disc/DiscMenu.swift Tests/DiscServerCheck.swift
 "$OUTDSRV"
+
+# #978: the HDMV disc menu's pure parts (the hdmvMenu/bdj rule over index and movie object bytes, the titles answer's
+# flags, the menu-or-main-film fallback, the overlay canvas, key/pad/Back/tap mapping). libbluray itself is iOS only
+# (Vendor/Bluray.xcframework), so its open and play over a disc are not run here.
+OUTDMENU="$(mktemp -d)/disc-menu-check"
+xcrun swiftc -o "$OUTDMENU" \
+  Dobby/Disc/DiscSource.swift Dobby/Disc/UDFImage.swift Dobby/Disc/BDMV.swift Dobby/Disc/DiscRangeServer.swift \
+  Dobby/Disc/DiscMenu.swift Tests/DiscMenuCheck.swift
+"$OUTDMENU"
+
+# #978: pin the wiring of those rules: the coordinator's menu open, the titles answer's flags, the key and tap routes.
+python3 - <<'DISCMENUWIRINGPY'
+import sys
+def fail(m):
+    print("FAIL: " + m)
+    sys.exit(1)
+coord = open("Dobby/Playback/PlaybackCoordinator.swift").read()
+play = open("Dobby/Disc/DiscPlay.swift").read()
+ctl = open("Dobby/Playback/PlayerControls.swift").read()
+bar = open("Dobby/Playback/ControlBar.swift").read()
+if "DiscMenuRule.playsMenu(isoMode: r.isoMode, engine: DiscMenuRule.engine, opened: s.info)" not in coord:
+    fail("the coordinator must open the menu only by DiscMenuRule.playsMenu")
+if 'if req.disc.isoMode == "menu" {' not in coord or "self.startDiscMenu(menu.session, url: menu.url, req: req)" not in coord:
+    fail("a menu payload must try the menu before the main film")
+if "DiscMenuRule.answerFlags(await menuInfo(disc), engine: DiscMenuRule.engine)" not in play:
+    fail("the titles answer's menu flags must come from DiscMenuRule.answerFlags")
+if "        if discMenuKey(key) { return true }" not in ctl or "DiscMenuInput.keyGoesToMenu(nav, live: pb.discMenu != nil," not in ctl:
+    fail("the key router must send keys to a live menu by DiscMenuInput.keyGoesToMenu")
+if "DiscMenuInput.tapGoesToMenu(live: playback.discMenu != nil, overlayShown: playback.discMenuOverlay != nil," not in bar:
+    fail("a tap must reach a live menu by DiscMenuInput.tapGoesToMenu")
+print("PASS: the disc menu's rules are wired into the player, the titles answer, keys and taps (#978)")
+DISCMENUWIRINGPY
 
 # #977 P3: the pure checks above guard only if the app calls them. Pin the wiring: each disc titles arm of
 # WebBridge.dispatch checks the main frame and DiscTitlesBridge.callbackOK before it answers, and the More menu's
@@ -346,8 +378,10 @@ for case, call in (('discTitles', 'imageRequest'), ('discFolderTitles', 'folderR
         fail("the %s arm must check the main frame and the callback name before it answers" % case)
 if bridge.count("answerDiscTitles(") != 3:
     fail("answerDiscTitles is called from the two guarded arms only")
-if menu.count("    var moreRows: [MoreMenuRow] { MoreMenuState.rows(hasChapters: !chapters.isEmpty) }\n") != 1:
-    fail("the More menu's rows must be MoreMenuState.rows(hasChapters: !chapters.isEmpty)")
+if menu.count("    var moreRows: [MoreMenuRow] { MoreMenuState.rows(hasChapters: !chapters.isEmpty, discMenu: playback?.discMenu != nil) }\n") != 1:
+    fail("the More menu's rows must be MoreMenuState.rows(hasChapters: !chapters.isEmpty, discMenu: playback?.discMenu != nil)")
+if menu.count("        case .popupMenu: playback?.discMenuPopupPress(); moreOpen = false\n") != 1:
+    fail("#978: the Pop-up menu row must call the disc menu's pop-up")
 print("PASS: the disc titles arms check the main frame and callback name before answering, and the Chapters row follows the chapters (#977)")
 DISCWIRINGPY
 

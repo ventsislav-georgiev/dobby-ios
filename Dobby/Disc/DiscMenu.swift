@@ -213,3 +213,144 @@ final class DiscMenuFiles: @unchecked Sendable {
         }
     }
 }
+
+/// The menu decisions, pure so Tests/DiscMenuCheck pins them: the Linux host's ready rule (dobby-bd.c), the same rule
+/// over a disc's own index.bdmv and MovieObject.bdmv bytes (the titles answer reads those, so the chooser needs no
+/// libbluray open), and whether a payload plays the menu or falls back to the main film (#977).
+enum DiscMenuRule {
+    struct Info: Equatable { let hdmvMenu: Bool; let bdj: Bool }
+
+    /// libbluray's disc info to the answer: an HDMV first play or top menu, on a disc with no BD-J anywhere.
+    static func info(firstPlay: Bool, firstPlayBdj: Bool, topMenu: Bool, topMenuBdj: Bool, bdjDetected: Bool) -> Info {
+        let fp = firstPlay && !firstPlayBdj, tm = topMenu && !topMenuBdj
+        return Info(hdmvMenu: (fp || tm) && !bdjDetected, bdj: bdjDetected)
+    }
+
+    /// The same rule over index.bdmv (INDX: first play, top menu, titles; object type 1 HDMV, 2 BD-J) and
+    /// MovieObject.bdmv (MOBJ: the object count). An HDMV entry counts only when its movie object exists. nil for
+    /// bytes that are not an index.
+    static func info(index: Data, movieObjects: Data?) -> Info? {
+        let b = [UInt8](index)
+        func u16(_ o: Int) -> Int? { o + 2 <= b.count ? Int(b[o]) << 8 | Int(b[o + 1]) : nil }
+        func u32(_ o: Int) -> Int? { o + 4 <= b.count ? Int(b[o]) << 24 | Int(b[o + 1]) << 16 | Int(b[o + 2]) << 8 | Int(b[o + 3]) : nil }
+        guard b.count >= 40, String(decoding: b[0..<4], as: UTF8.self) == "INDX", let start = u32(8) else { return nil }
+        let objects = movieObjectCount(movieObjects)
+        // indexes: length(4), first play(12), top menu(12), title count(2), titles(12 each)
+        func entry(_ o: Int) -> (hdmv: Bool, bdj: Bool)? {
+            guard o + 12 <= b.count else { return nil }
+            switch b[o] >> 6 {
+            case 1: guard let ref = u16(o + 6) else { return nil }; return (ref != 0xffff && ref < objects, false)
+            case 2: return (false, true)
+            default: return (false, false)
+            }
+        }
+        guard let fp = entry(start + 4), let tm = entry(start + 16), let n = u16(start + 28) else { return nil }
+        var bdjTitle = false
+        for i in 0..<n {
+            guard let t = entry(start + 30 + i * 12) else { return nil }
+            bdjTitle = bdjTitle || t.bdj
+        }
+        return info(firstPlay: fp.hdmv || fp.bdj, firstPlayBdj: fp.bdj, topMenu: tm.hdmv || tm.bdj, topMenuBdj: tm.bdj,
+                    bdjDetected: fp.bdj || tm.bdj || bdjTitle)
+    }
+
+    /// MovieObject.bdmv's object count (MOBJ, the objects block at 40: length(4), reserved(4), count(2)); 0 when
+    /// absent or unreadable, so no HDMV entry counts.
+    static func movieObjectCount(_ d: Data?) -> Int {
+        guard let d, d.count >= 50 else { return 0 }
+        let b = [UInt8](d)
+        guard String(decoding: b[0..<4], as: UTF8.self) == "MOBJ" else { return 0 }
+        return Int(b[48]) << 8 | Int(b[49])
+    }
+
+    /// The titles answer's flags on this build: hdmvMenu only where the engine is linked; bdj is never offered
+    /// on iOS (no Java), so it stays false and the chooser never shows a BD-J menu row.
+    static func answerFlags(_ info: Info?, engine: Bool) -> (hdmvMenu: Bool, bdj: Bool) {
+        (engine && (info?.hdmvMenu ?? false), false)
+    }
+
+    /// A payload plays the menu only when it asks for it, the engine is linked, libbluray opened the disc, and the
+    /// disc is HDMV with no BD-J; anything else plays the main film as #977 does.
+    static func playsMenu(isoMode: String?, engine: Bool, opened: Info?) -> Bool {
+        guard isoMode == "menu", engine, let opened else { return false }
+        return opened.hdmvMenu && !opened.bdj
+    }
+}
+
+/// Navigation while a disc menu plays: remote, keyboard and controller keys to libbluray keys, and Back, which
+/// calls the disc's menu first and leaves on a second press (any other key or a tap re-arms it).
+enum DiscMenuNav: Equatable { case up, down, left, right, select, back }
+
+enum DiscMenuAction: Equatable { case key(UInt32), leave }
+
+struct DiscMenuBack {
+    private(set) var armed = false
+
+    mutating func handle(_ nav: DiscMenuNav) -> DiscMenuAction {
+        switch nav {
+        case .back:
+            if armed { armed = false; return .leave }
+            armed = true
+            return .key(DiscMenuInput.rootMenu)
+        case .up: armed = false; return .key(DiscMenuInput.up)
+        case .down: armed = false; return .key(DiscMenuInput.down)
+        case .left: armed = false; return .key(DiscMenuInput.left)
+        case .right: armed = false; return .key(DiscMenuInput.right)
+        case .select: armed = false; return .key(DiscMenuInput.enter)
+        }
+    }
+
+    mutating func tapped() { armed = false }
+}
+
+extension DiscMenuInput {
+    /// A controller's d-pad (x, y in -1...1, up positive) to a direction; nil at rest.
+    static func pad(x: Float, y: Float) -> DiscMenuNav? {
+        if abs(x) < 0.5 && abs(y) < 0.5 { return nil }
+        if abs(y) >= abs(x) { return y > 0 ? .up : .down }
+        return x > 0 ? .right : .left
+    }
+
+    /// A tap goes to the menu only while a menu session is live, its overlay is on screen and the player's own
+    /// controls are hidden; otherwise it shows or hides the controls as on any play.
+    static func tapGoesToMenu(live: Bool, overlayShown: Bool, controlsVisible: Bool) -> Bool {
+        live && overlayShown && !controlsVisible
+    }
+}
+
+extension DiscMenuRule {
+    /// The engine is linked (Vendor/Bluray.xcframework, iOS only).
+    #if canImport(Bluray)
+    static let engine = true
+    #else
+    static let engine = false
+    #endif
+}
+
+extension DiscMenuInput {
+    /// Every Blu-ray's graphics plane, used until the disc's overlay reports its own size.
+    static let plane = CGSize(width: 1920, height: 1080)
+}
+
+/// What the player drives of a live menu session (DiscMenuSession; the protocol keeps the coordinator free of
+/// libbluray on builds without it).
+protocol DiscMenuControl: AnyObject {
+    var onOverlay: ((CGImage?) -> Void)? { get set }
+    var onEnd: ((String) -> Void)? { get set }
+    var onPopup: ((Bool) -> Void)? { get set }
+    var planeSize: CGSize { get }
+    func key(_ k: UInt32)
+    func tap(x: UInt16, y: UInt16)
+    func popup()
+    func stop()
+}
+
+extension DiscMenuInput {
+    /// A key goes to the menu while a session is live and the player's controls are hidden: Back always (the
+    /// disc's menu, then leave), the arrows and select only while the menu's overlay is on screen, so the film
+    /// under a closed menu keeps the player's own OK (show the controls).
+    static func keyGoesToMenu(_ nav: DiscMenuNav, live: Bool, overlayShown: Bool, controlsVisible: Bool) -> Bool {
+        guard live, !controlsVisible else { return false }
+        return nav == .back || overlayShown
+    }
+}

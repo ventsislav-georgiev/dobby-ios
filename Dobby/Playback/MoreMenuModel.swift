@@ -8,7 +8,8 @@ import Foundation
 /// Pause on OK is Android's one row on every lane (refreshMoreMenuItems :9254-9287).
 /// #977: Chapters lists the playing file's chapters (a disc playlist's marks, a file's own) and seeks to the one
 /// picked; it is shown only when there are any (`MoreMenuState.rows`).
-enum MoreMenuRow: CaseIterable { case speed, chapters, info, pauseOnOk }
+/// #978: Pop-up menu calls a playing disc menu's pop-up; shown only while a disc menu session is live.
+enum MoreMenuRow: CaseIterable { case speed, chapters, popupMenu, info, pauseOnOk }
 
 struct MoreMenuState {
     /// Saved on this machine, as Android keeps it in its own prefs (stretch_memory/pause_on_ok).
@@ -55,9 +56,9 @@ struct MoreMenuState {
     /// The user chose the play state (Android togglePlay :7200): the pause is no longer OK's.
     mutating func cancelPausedByOk() { pausedByOk = false }
 
-    /// The rows on show: Chapters only for a play that has chapters.
-    static func rows(hasChapters: Bool) -> [MoreMenuRow] {
-        MoreMenuRow.allCases.filter { $0 != .chapters || hasChapters }
+    /// The rows on show: Chapters only for a play that has chapters, Pop-up menu only while a disc menu plays.
+    static func rows(hasChapters: Bool, discMenu: Bool = false) -> [MoreMenuRow] {
+        MoreMenuRow.allCases.filter { ($0 != .chapters || hasChapters) && ($0 != .popupMenu || discMenu) }
     }
 
     mutating func move(_ delta: Int, count: Int = MoreMenuRow.allCases.count) {

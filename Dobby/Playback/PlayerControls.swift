@@ -288,8 +288,26 @@ final class PlayerControls: ObservableObject {
         if shortcutsOpen, shortcutsHandleKey(key) { return true }        // ShortcutsOverlay.swift (E9)
         if moreOpen, moreMenuHandleKey(key) { return true }              // MoreMenu.swift (E9)
         if key == .escape, closeTopLayer() { return true }
+        if discMenuKey(key) { return true }                              // #978: a live disc menu
         if visible, loaded, controlBarHandleKey(key) { return true }             // ControlBar.swift (E2)
         return barePictureKey(key)
+    }
+
+    /// #978: a key to a live disc menu (DiscMenuInput.keyGoesToMenu); false leaves it to the player.
+    private func discMenuKey(_ key: OSDKey) -> Bool {
+        let nav: DiscMenuNav
+        switch key {
+        case .up: nav = .up
+        case .down: nav = .down
+        case .left: nav = .left
+        case .right: nav = .right
+        case .ret: nav = .select
+        case .escape: nav = .back
+        default: return false
+        }
+        guard let pb = playback, DiscMenuInput.keyGoesToMenu(nav, live: pb.discMenu != nil,
+                                                             overlayShown: pb.discMenuOverlay != nil, controlsVisible: visible) else { return false }
+        return pb.discMenuNav(nav)
     }
 
     private func barePictureKey(_ key: OSDKey) -> Bool {

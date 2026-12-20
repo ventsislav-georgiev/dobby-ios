@@ -54,6 +54,8 @@ enum MoreMenuModelCheck {
         // #977: Chapters shows only for a play with chapters, after Speed; the focus wraps over the rows on show.
         check(MoreMenuState.rows(hasChapters: false) == [.speed, .info, .pauseOnOk], "no chapters: no Chapters row")
         check(MoreMenuState.rows(hasChapters: true) == [.speed, .chapters, .info, .pauseOnOk], "chapters: the Chapters row")
+        check(MoreMenuState.rows(hasChapters: false, discMenu: true) == [.speed, .popupMenu, .info, .pauseOnOk], "#978: a live disc menu: the Pop-up menu row")
+        check(MoreMenuState.rows(hasChapters: true, discMenu: false) == [.speed, .chapters, .info, .pauseOnOk], "#978: no disc menu: no Pop-up menu row")
         m.move(-1, count: 3)
         check(m.focus == 2, "up from the first of three rows wraps to the third")
         m.move(1, count: 3)
