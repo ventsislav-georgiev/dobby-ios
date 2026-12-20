@@ -152,6 +152,18 @@ Unset (the default) is upstream behaviour. Applies after 0001-0003 with `patch -
      }
  
  #if defined(__APPLE__) && !defined(HAVE_BDJ_J2ME)
+--- a/src/libbluray/bdj/bdj.h
++++ b/src/libbluray/bdj/bdj.h
+@@ -90,6 +90,9 @@
+ 
+ BD_PRIVATE int  bdj_jvm_available(BDJ_CONFIG *storage);  /* rreturn: BDJ_CHECK_* */
+ 
++/* Dobby (patch 0004): the JNI invocation functions of a JVM linked into the application; declared in bluray.h */
++BD_PUBLIC void bd_set_bdj_jvm_api(void *create_java_vm, void *get_created_java_vms);
++
+ BD_PRIVATE void bdj_config_cleanup(BDJ_CONFIG *);
+ 
+ #endif
 --- a/src/libbluray/bluray.h
 +++ b/src/libbluray/bluray.h
 @@ -1300,6 +1300,19 @@
