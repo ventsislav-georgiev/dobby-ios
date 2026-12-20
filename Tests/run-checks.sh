@@ -305,6 +305,13 @@ xcrun swiftc -o "$OUT5" \
   Dobby/Playback/ScrubState.swift Tests/ScrubStateCheck.swift
 "$OUT5"
 
+# #977: the Blu-ray disc reader (UDF image, BDMV folder map, MPLS/CLPI, the main-title rule) against the
+# fixture the Linux shell's builder made and the answers its disc.js gives for it.
+OUTDISC="$(mktemp -d)/disc-reader-check"
+xcrun swiftc -o "$OUTDISC" \
+  Dobby/Disc/DiscSource.swift Dobby/Disc/UDFImage.swift Dobby/Disc/BDMV.swift Tests/DiscReaderCheck.swift
+"$OUTDISC"
+
 # #466: the Mac OSD's pure-logic files (no SwiftUI / KSPlayer import), one check each. The
 # entries that own them (E3 #468, E6 #471, E7 #472) fill the files and their checks.
 for PURE in SubtitleOrdering SubsDelayModel AspectModel AudioTrackLabel StyleSheet MoreMenuModel PauseInfoModel TrackPreference OnDeviceRouting; do
