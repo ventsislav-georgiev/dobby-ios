@@ -63,6 +63,7 @@ final class PlayerControls: ObservableObject {
     @Published var aspect = AspectModel()                    // AspectModel.swift (E7)
     @Published var more = MoreMenuState()                    // MoreMenu.swift (E9)
     @Published var skip = SkipState()                        // SkipOverlay.swift (#560)
+    var sponsor = SponsorSkipState()                         // SponsorBlock.swift (#645); draws nothing itself
 
     /// Every route the OSD reads its colours from: the payload's skin.
     var tint: OsdTint { .forSkin(playback?.request?.skin) }
