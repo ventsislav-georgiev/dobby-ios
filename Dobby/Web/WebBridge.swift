@@ -50,6 +50,10 @@ final class WebBridge: NSObject {
         Updater.shared.push = { [weak self] json in
             self?.callJS("window.dobbyUpdateProgress && window.dobbyUpdateProgress(\(json));")
         }
+        // #488: the diagnostics recorder's state, read by the Settings row through window.Dobby.diagnosticsState.
+        DiagRecorder.shared.push = { [weak self] json in
+            self?.callJS("window.Dobby && window.Dobby._setDiagnostics && window.Dobby._setDiagnostics(\(json));")
+        }
         #endif
     }
 
@@ -122,6 +126,7 @@ extension WebBridge: WKScriptMessageHandler {
             pushCarRoute(playback.carRoute.isCar)   // page reload lost the latched value
             #if os(macOS)
             Updater.shared.repush()                 // and the update stamp with it (#464)
+            DiagRecorder.shared.repush()          // and the diagnostics state (#488)
             #endif
             // Headless e2e: DOBBY_SELFTEST_URL drives the real web→playNative→decode path.
             if let u = ProcessInfo.processInfo.environment["DOBBY_SELFTEST_URL"] {
@@ -197,6 +202,17 @@ extension WebBridge: WKScriptMessageHandler {
             if let json = payload as? String { playback.remote.open(json) }
         case "remotePlayerState":
             if let json = payload as? String { playback.remote.update(json) }
+        #if os(macOS)
+        // #488: Settings > Diagnostics, from the app page's main frame only.
+        case "diagnosticsStart":
+            if mainFrame { DiagRecorder.shared.start() }
+        case "diagnosticsStop":
+            if mainFrame { DiagRecorder.shared.stop() }
+        case "diagnosticsSend":
+            if mainFrame { DiagRecorder.shared.send() }
+        case "diagnosticsConsole":
+            if mainFrame, let line = payload as? String { DiagRecorder.shared.console(line) }
+        #endif
         case "openTvLink":
             NotificationCenter.default.post(name: TvLink.open, object: nil)
         case "openExternal":

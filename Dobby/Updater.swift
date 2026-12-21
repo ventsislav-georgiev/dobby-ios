@@ -18,9 +18,6 @@ import Sparkle
 final class Updater: NSObject, SPUUpdaterDelegate {
     static let shared = Updater()
 
-    /// The X-Dobby-Key value the update host's auth map expects (UpdateChecker.TOKEN_KID).
-    private static let tokenKid = "k1"
-
     private var controller: SPUStandardUpdaterController?
     private var state: [String: Any] = ["phase": "idle", "pct": 0, "version": "", "vc": 0]
 
@@ -37,9 +34,7 @@ final class Updater: NSObject, SPUUpdaterDelegate {
         }
         let c = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
         let vc = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
-        c.updater.httpHeaders = ["X-Dobby-Key": Self.tokenKid,
-                                 "Authorization": "Bearer " + config.token,
-                                 "X-Dobby-Version": vc]
+        c.updater.httpHeaders = AppConfig.updateHeaders(token: config.token, version: vc)
         c.startUpdater()
         controller = c
     }
