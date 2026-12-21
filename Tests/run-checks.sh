@@ -140,6 +140,7 @@ reads = {
     "DISPLAYLINKRATEPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
                           ['with open("Dobby/Info.plist", "rb") as f:']),
     "REMOTEWIRINGPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
+    "SPONSORWIRINGPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "SUBTITLEMODEWIRINGPY": ([SW], ['src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")'], []),
     "BACKGROUNDVIDEOWIRINGPY": ([SW], ['src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")'], []),
     "FULLSCREENTITLEBARPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
@@ -500,6 +501,42 @@ BACKGROUNDVIDEOWIRINGPY
 OUTS="$(mktemp -d)/skip-segments-check"
 xcrun swiftc -o "$OUTS" Dobby/Playback/SkipSegments.swift Dobby/Playback/PlayNativePayload.swift Tests/SkipSegmentsCheck.swift
 "$OUTS"
+
+# #645: SponsorBlock on the native YouTube player (SponsorBlock.swift, pure): the payload's sponsorBlock settings,
+# the segments request and its category filter, the skip at the [start, end) boundary, one toast per entry.
+# SPONSORWIRINGPY pins the tick to it.
+OUTSB="$(mktemp -d)/sponsor-block-check"
+xcrun swiftc -o "$OUTSB" Dobby/Playback/SkipSegments.swift Dobby/Playback/PlayNativePayload.swift \
+  Dobby/Playback/SponsorBlock.swift Tests/SponsorBlockCheck.swift
+"$OUTSB"
+python3 - <<'SPONSORWIRINGPY'
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+
+def fail(msg):
+    sys.stderr.write("FAIL: %s (#645)\n" % msg)
+    sys.exit(1)
+
+src = {}
+for path in ("Dobby/Playback/SkipOverlay.swift", "Dobby/Playback/PlayerControls.swift"):
+    src[path] = strip_swift(open(path).read(), path)
+overlay, controls = src["Dobby/Playback/SkipOverlay.swift"], src["Dobby/Playback/PlayerControls.swift"]
+pins = [
+    (controls, "skipTick(current: current) }", "the playback tick runs skipTick"),
+    (overlay, "        sponsorTick(current: current)\n    }\n", "skipTick runs sponsorTick on every tick"),
+    (overlay, "SponsorBlock.segmentsURL(videoId: req.videoId, config: req.sponsorBlock)",
+     "a new playback asks for its own video's segments with the payload's settings"),
+    (overlay, "SponsorBlock.segments(from: data, categories: categories)", "the response keeps the enabled categories"),
+    (overlay, "guard let self, self.sponsor.ref == ref else { return }", "a late response for an older playback is dropped"),
+    (overlay, "        p.seek(to: skip.seek)\n        if let toast = skip.toast { flash(toast) }\n",
+     "a skip seeks and toasts"),
+]
+for text, needle, why in pins:
+    if text.count(needle) != 1:
+        fail("%s: expected 1 of %r, found %d" % (why, needle, text.count(needle)))
+print("PASS: the playback tick drives the SponsorBlock fetch and skip (#645)")
+SPONSORWIRINGPY
 
 # #541: the remote control's pure half (RemoteControl.swift): remoteCommand parsing and clamping, the track label
 # re-check, a tick after every command, the sender's view, ended dismissing the remote player, each control's
