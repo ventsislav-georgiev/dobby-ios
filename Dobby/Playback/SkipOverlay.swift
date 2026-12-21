@@ -16,6 +16,31 @@ extension PlayerControls {
         case .next?: skipNext()
         case nil: break
         }
+        sponsorTick(current: current)
+    }
+
+    /// #645 SponsorBlock (SponsorBlock.swift): a new playback fetches its segments once, in the
+    /// background, so playback starts at once; each tick then seeks past a segment it enters.
+    func sponsorTick(current: TimeInterval) {
+        guard let p = playback, let req = p.request else { return }
+        let ref = p.activeRef
+        if sponsor.ref != ref {
+            sponsor = SponsorSkipState(ref: ref)
+            if let url = SponsorBlock.segmentsURL(videoId: req.videoId, config: req.sponsorBlock) {
+                let categories = req.sponsorBlock?.categories ?? []
+                Task { [weak self] in
+                    guard let data = try? await URLSession.shared.data(from: url).0 else { return }
+                    let segments = SponsorBlock.segments(from: data, categories: categories)
+                    await MainActor.run {
+                        guard let self, self.sponsor.ref == ref else { return }   // a later play() won the race
+                        self.sponsor.segments = segments
+                    }
+                }
+            }
+        }
+        guard let skip = sponsor.tick(position: current) else { return }
+        p.seek(to: skip.seek)
+        if let toast = skip.toast { flash(toast) }
     }
 
     /// The Skip intro / Skip recap button: seek to the segment's end.

@@ -38,6 +38,7 @@ struct PlayNativePayload: Decodable {
     let audioMimeType: String?
     let durationMs: Int?            // ytdlpAdaptive: for the synthesized MPD
     let qualityOptions: [QualityOption]?   // ytdlpAdaptive: per-height video alternates
+    let sponsorBlock: SponsorBlockConfig?  // #645 the user's SponsorBlock settings (SponsorBlock.swift)
 
     // #977: a Blu-ray disc (DiscPlay.swift): isoUrl an image, isoFiles a BDMV folder's map (relative path ->
     // { url, size }); isoMode ("largest") and isoPlaylist (Title N) are the chooser's pick, as on Linux.
@@ -56,6 +57,26 @@ struct PlayNativePayload: Decodable {
             let c = try? decoder.container(keyedBy: K.self)
             url = try? c?.decode(String.self, forKey: .url)
             size = (try? c?.decode(Int64.self, forKey: .size)) ?? nil
+        }
+    }
+
+    /// #645: the page's SponsorBlock settings (14-settings / sponsorBlock), read as Android does: enabled
+    /// defaults to true, a non-string category is dropped. Decoding never throws, so an odd
+    /// `sponsorBlock` can never cost the whole payload.
+    struct SponsorBlockConfig: Decodable, Equatable {
+        var enabled = true
+        var categories: [String] = []
+        private enum K: String, CodingKey { case enabled, categories }
+        init(enabled: Bool = true, categories: [String] = []) { self.enabled = enabled; self.categories = categories }
+        init(from decoder: Decoder) {
+            let c = try? decoder.container(keyedBy: K.self)
+            enabled = (try? c?.decode(Bool.self, forKey: .enabled)).flatMap { $0 } ?? true
+            let raw = (try? c?.decode([Lenient].self, forKey: .categories)).flatMap { $0 } ?? []
+            categories = raw.compactMap(\.value)
+        }
+        private struct Lenient: Decodable {
+            let value: String?
+            init(from decoder: Decoder) { value = try? decoder.singleValueContainer().decode(String.self) }
         }
     }
 
