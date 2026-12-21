@@ -40,6 +40,52 @@ enum BridgeInjection {
     static let ytCore = false
     #endif
 
+    /// #488: the Settings > Diagnostics recorder (Dobby/Diagnostics) is Mac only; iPhone and iPad declare none of its
+    /// members, so the row stays hidden there.
+    #if os(macOS)
+    static let diagnostics = true
+    #else
+    static let diagnostics = false
+    #endif
+
+    /// #488: the APK's diagnostics contract on window.Dobby (diagnosticsState/Start/Stop/Send, the state a JSON string
+    /// of {state, startedAt, bytes, finishedAt}), and a console hook that posts each console line to the recorder while
+    /// it records. diagnosticsState is synchronous, so it reads the state WebBridge pushes into _setDiagnostics.
+    /// Empty when off. `post` is the script's own.
+    static func diagnosticsShim(_ on: Bool) -> String {
+        guard on else { return "" }
+        return """
+          (function () {
+            var d = window.Dobby, busy = false;
+            d.diagnosticsState = function () { return d._diagnostics; };
+            d.diagnosticsStart = function () { post('diagnosticsStart', null); };
+            d.diagnosticsStop = function () { post('diagnosticsStop', null); };
+            d.diagnosticsSend = function () { post('diagnosticsSend', null); };
+            var text = function (a) {
+              if (typeof a === 'string') return a;
+              if (a instanceof Error) return a.stack || String(a);
+              try { return JSON.stringify(a); } catch (e) { return String(a); }
+            };
+            var record = function (level, args) {
+              if (busy || d._diagnostics.indexOf('"state":"recording"') < 0) return;
+              busy = true;
+              try { post('diagnosticsConsole', level + ': ' + Array.prototype.map.call(args, text).join(' ')); } catch (e) {}
+              busy = false;
+            };
+            ['log', 'info', 'warn', 'error', 'debug'].forEach(function (level) {
+              var orig = console[level];
+              if (typeof orig !== 'function') return;
+              console[level] = function () { record(level, arguments); return orig.apply(console, arguments); };
+            });
+            if (typeof window.addEventListener !== 'function') return;
+            window.addEventListener('error', function (e) {
+              record('uncaught', [String(e.message) + ' at ' + e.filename + ':' + e.lineno]);
+            });
+            window.addEventListener('unhandledrejection', function (e) { record('unhandledrejection', [e.reason]); });
+          })();
+"""
+    }
+
     /// #483: `window.Dobby.onDeviceSearch`, the PWA's switch for the on-device lanes (`apiUrlFor`,
     /// #484). WebContainer sets it from `PythonRuntime.bundled` before the first injection and takes
     /// it back through `withdrawOnDeviceSearch` if the interpreter then fails to start, so it stays
@@ -154,6 +200,10 @@ enum BridgeInjection {
               this._offline = Array.isArray(arr) ? arr : [];
               if (done(this._offline) !== before && typeof window.refreshOfflineBooksSection === 'function') window.refreshOfflineBooksSection();
             },
+            // #488: the diagnostics recorder's state as WebBridge pushes it (Mac only); the Mac-only diagnosticsState
+            // (diagnosticsShim) returns it. On iPhone and iPad nothing pushes and nothing reads it.
+            _diagnostics: '{"state":"idle","startedAt":0,"bytes":0,"finishedAt":0}',
+            _setDiagnostics: function (s) { this._diagnostics = JSON.stringify(s); },
             downloadNativeOffline: function (json) { post('downloadNativeOffline', json); },
             downloadNativeBook: function (json) { post('downloadNativeBook', json); },
             removeNativeOffline: function (id) { post('removeNativeOffline', id); },
@@ -171,6 +221,7 @@ enum BridgeInjection {
             }
           };
         \(coreFetchShim(piEnabled: false /* the #508 answer of piEnabled above */))
+        \(diagnosticsShim(diagnostics))
           console.log('Dobby native bridge injected (canPlayNative=' + window.Dobby.canPlayNative + ')');
           post('ready', { canPlayNative: window.Dobby.canPlayNative, ua: navigator.userAgent });
           // Every classic script (23-voice.js defines the voice handler) has run by DOMContentLoaded;

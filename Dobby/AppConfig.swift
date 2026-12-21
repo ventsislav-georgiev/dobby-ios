@@ -61,4 +61,12 @@ enum AppConfig {
         else { return nil }
         return (feed, value("DobbyUpdateToken"))
     }
+
+    /// The X-Dobby-Key value the update host's auth map expects (the APK's UpdateChecker.TOKEN_KID).
+    static let updateTokenKid = "k1"
+
+    /// The APK's three headers on every update-host request: the Sparkle feed (#464) and the diagnostics PUT (#488).
+    static func updateHeaders(token: String, version: String) -> [String: String] {
+        ["X-Dobby-Key": updateTokenKid, "Authorization": "Bearer " + token, "X-Dobby-Version": version]
+    }
 }

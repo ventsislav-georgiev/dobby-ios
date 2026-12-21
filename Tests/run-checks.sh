@@ -22,6 +22,13 @@ OUT0="$(mktemp -d)/app-config-check"
 xcrun swiftc -o "$OUT0" Dobby/AppConfig.swift Tests/AppConfigCheck.swift
 "$OUT0"
 
+# #488: the Mac diagnostics recorder (redaction, caps, states, gzip, the PUT against a loopback server, the page shim).
+OUTDIAG="$(mktemp -d)/diag-recorder-check"
+xcrun swiftc -o "$OUTDIAG" -framework WebKit -framework JavaScriptCore \
+  Dobby/AppConfig.swift Dobby/Diagnostics/DiagReport.swift Dobby/Diagnostics/DiagRecorder.swift Dobby/Web/BridgeInjection.swift \
+  Tests/DiagRecorderCheck.swift
+"$OUTDIAG"
+
 # #914: the hidden-WKWebView browser fetch (page verdicts, refusals, timeout, the one-at-a-time queue, and a
 # check page that moves on by itself), against loopback servers only.
 OUTBF="$(mktemp -d)/browser-fetch-check"
@@ -2965,6 +2972,11 @@ MEMBERS_WITH_NO_PWA_CALLER = {
                   "window.dobbyNativeAudioRoute callback. Part C pins that assignment.",
     "_offline": "the native-pushed offline cache itself; listNativeOffline/getNativeOffline "
                 "read it from inside the literal, so no PWA call site names it.",
+    "_diagnostics": "#488: the native-pushed diagnostics state; the Mac-only diagnosticsState "
+                    "(BridgeInjection.diagnosticsShim, assigned after the literal) returns it, so no PWA call "
+                    "site names it.",
+    "_setDiagnostics": "#488: called by the WRAPPER, not the PWA: WebBridge.swift callJS pushes "
+                       "DiagRecorder's state into it.",
     "_setOffline": "called by the WRAPPER, not the PWA — WebBridge.swift callJS pushes the "
                    "index into it. Part C pins those two call sites.",
 }
