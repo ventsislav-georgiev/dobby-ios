@@ -46,10 +46,6 @@ targets:
       - path: ThirdPartyNotices
         type: folder
       - Shared
-      # #984: the BD-J host (JNI_CreateJavaVM on the linked ZeroJDK, ImageIO/CoreText natives). iOS only: the Mac app
-      # links no JDK.
-      - path: BDJHost/native
-        destinationFilters: [iOS]
     dependencies:
       - package: KSPlayer
         product: KSPlayer
@@ -67,6 +63,14 @@ targets:
       # (gitignored, sha256-pinned in core-package.lock). Linked, never embedded.
       - framework: Vendor/YtCore.xcframework
         embed: false
+      # #984, #992: the BD-J host and ZeroJDK, in their own embedded framework (target DobbyJDK below). iOS only: the
+      # Mac app links no JDK. It stays AFTER YtCore: libytcore.a carries its own libjava/libnet/libnio/libzip members,
+      # and ld binds each undefined name to the first library on the link line that defines it. DobbyJDK must export
+      # its Java_* / JNI_OnLoad_* names (patch 0002 finds them with dlsym on its own image), so with DobbyJDK first
+      # the core bound its JDK natives to the framework's.
+      - target: DobbyJDK
+        embed: true
+        destinationFilters: [iOS]
       # #978: libbluray (HDMV disc menus), built by scripts/build-bluray-ios.sh. LGPL: a dynamic
       # framework, embedded, so it can be replaced in the bundle (ThirdPartyNotices/libbluray.txt).
       # iOS only (the build has no macOS slice); Dobby/Disc/DiscMenu.swift checks canImport(Bluray).
@@ -112,15 +116,14 @@ targets:
         "DOBBY_URL_SCHEME[sdk=iphone*]": dobby
         SWIFT_VERSION: "5.0"
         ENABLE_USER_SCRIPT_SANDBOXING: NO
-        # #984: BD-J on iOS. ZeroJDK (scripts/build-jdk-ios.sh into jdk-ios/out, cached in CI) is force_loaded: HotSpot
-        # finds the JDK's own natives by dlsym, so a plain link would drop them. GPLv2 with the Classpath Exception
-        # (ThirdPartyNotices/OpenJDK.txt). DOBBY_BDJ turns on Dobby/Disc/DiscBDJ.swift; the bridging header is the host's C API.
+        # #984: BD-J on iOS, in DobbyJDK.framework (below). DOBBY_BDJ turns on Dobby/Disc/DiscBDJ.swift; the bridging
+        # header is the host's C API (jni.h from ZeroJDK's headers). #992: the app executable links no ZeroJDK code:
+        # libytcore.a (a native image) defines the same JVM_* / Java_* / JNI_* names, and a static link bound the core
+        # to HotSpot's (the launch crash). Tests/run-checks.sh pins the boundary on a built app.
         "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphone*]": $(inherited) DOBBY_BDJ
         "SWIFT_OBJC_BRIDGING_HEADER[sdk=iphone*]": BDJHost/native/dobby-bdj-bridge.h
         "HEADER_SEARCH_PATHS[sdk=iphoneos*]": $(inherited) $(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64/Headers
         "HEADER_SEARCH_PATHS[sdk=iphonesimulator*]": $(inherited) $(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64-simulator/Headers
-        "OTHER_LDFLAGS[sdk=iphoneos*]": $(inherited) -Wl,-force_load,$(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64/libzerojdk.a -lc++ -lz -framework Security -framework CoreText -framework ImageIO
-        "OTHER_LDFLAGS[sdk=iphonesimulator*]": $(inherited) -Wl,-force_load,$(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64-simulator/libzerojdk.a -lc++ -lz -framework Security -framework CoreText -framework ImageIO
     preBuildScripts:
       # Refreshes Dobby/Shell from the sibling ../dobby checkout on every build, so the
       # bundled shell cannot go stale against the PWA it is a copy of. Android hangs the
@@ -140,6 +143,29 @@ targets:
       # #983: the BD-J layer jar and its JVM options as resources; #984: the Java runtime image at <App>/lib (iOS only)
       - path: scripts/copy-bdj-layer.sh
         name: Copy the BD-J layer
+
+  # #992: the BD-J host (BDJHost/native: JNI_CreateJavaVM, the ImageIO/CoreText natives, the Xlet sandbox) and ZeroJDK
+  # (scripts/build-jdk-ios.sh into jdk-ios/out, cached in CI), one embedded dynamic framework. Its own image keeps HotSpot
+  # and the JDK natives: two-level namespace binds them inside it, and HotSpot looks its natives up in its own image
+  # (scripts/jdk-ios-patches/0002), never in the app executable, which holds the core's native image. force_load:
+  # those natives are found by dlsym, so a plain link would drop them. java.home stays <App>/lib (copy-bdj-layer.sh).
+  # GPLv2 with the Classpath Exception (ThirdPartyNotices/OpenJDK.txt).
+  DobbyJDK:
+    type: framework
+    supportedDestinations: [iOS]
+    sources:
+      - path: BDJHost/native
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: eu.illegible.dobbyios.jdk
+        PRODUCT_NAME: DobbyJDK
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+        DEFINES_MODULE: NO
+        "HEADER_SEARCH_PATHS[sdk=iphoneos*]": $(inherited) $(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64/Headers
+        "HEADER_SEARCH_PATHS[sdk=iphonesimulator*]": $(inherited) $(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64-simulator/Headers
+        "OTHER_LDFLAGS[sdk=iphoneos*]": $(inherited) -Wl,-force_load,$(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64/libzerojdk.a -lc++ -lz -framework Foundation -framework Security -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO
+        "OTHER_LDFLAGS[sdk=iphonesimulator*]": $(inherited) -Wl,-force_load,$(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64-simulator/libzerojdk.a -lc++ -lz -framework Foundation -framework Security -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO
 
   # Now Playing Live Activity. Exists for the CarPlay Dashboard, which renders Live
   # Activities without any CarPlay entitlement. iOS 26 floor: that is when

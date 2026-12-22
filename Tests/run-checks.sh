@@ -5360,3 +5360,57 @@ for path in ["project.yml", "Dobby/Info.plist"]:
         fail("%s sets UIRequiresFullScreen: it is deprecated in iPadOS 26 and ends multitasking" % path)
 print("PASS: the player hides the status bar and the home indicator on iOS while it is up, and only it (#988)")
 FULLSCREENPLAYBACKPY
+
+# #992: the core (Vendor/YtCore.xcframework, a native image) and ZeroJDK define the same JVM_* / Java_* / JNI_* names.
+# Linked into one executable, the core bound to HotSpot's copies and crashed at launch. ZeroJDK and the BD-J host live
+# in DobbyJDK.framework, and the JDK looks its natives up in its own image (jdk-ios-patches/0002), not the executable's.
+python3 -I - <<'JDKBOUNDARYPY'
+import re, sys
+def fail(m):
+    print("FAIL: " + m); sys.exit(1)
+y = open("project.yml").read()
+targets = y[y.index("\ntargets:\n"):]
+app = targets[:targets.index("\n  DobbyJDK:\n")]
+fw = targets[targets.index("\n  DobbyJDK:\n"):]
+fw = fw[:fw.index("\n  # Now Playing Live Activity")]
+if "libzerojdk" in app or "path: BDJHost/native" in app:
+    fail("the Dobby target links ZeroJDK or compiles the BD-J host itself: they belong in DobbyJDK.framework")
+if "      - target: DobbyJDK\n        embed: true\n        destinationFilters: [iOS]\n" not in app:
+    fail("the Dobby target must embed DobbyJDK (iOS only)")
+if app.index("      - target: DobbyJDK\n") < app.index("      - framework: Vendor/YtCore.xcframework\n"):
+    fail("DobbyJDK must come after YtCore in the Dobby target: ld would bind the core's Java_* names to DobbyJDK")
+if "    type: framework\n" not in fw or "      - path: BDJHost/native\n" not in fw:
+    fail("DobbyJDK must be a framework built from BDJHost/native")
+for sdk, slice_ in (("iphoneos", "ios-arm64"), ("iphonesimulator", "ios-arm64-simulator")):
+    if "-Wl,-force_load,$(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/%s/libzerojdk.a" % slice_ not in fw:
+        fail("DobbyJDK must force_load ZeroJDK's %s slice (its natives are found by dlsym)" % sdk)
+p = open("scripts/jdk-ios-patches/0002-ios-vm-image-lookups.patch").read()
+for need in ("RTLD_NOLOAD | RTLD_FIRST", "return dlsym(get_default_process_handle(), name);", "_NSGetExecutablePath(exe"):
+    if need not in p:
+        fail("jdk-ios-patches/0002 lost %r: HotSpot would look in the executable again" % need)
+s = open("BDJHost/native/bdj_sandbox.c").read()
+if "RTLD_DEFAULT" in s or "dlsym(self, name)" not in s:
+    fail("bdj_sandbox.c must take the JDK natives it wraps from its own image, never RTLD_DEFAULT (the core's copies)")
+print("PASS: ZeroJDK and the BD-J host are in DobbyJDK.framework, looked up in their own image (#992)")
+JDKBOUNDARYPY
+
+# #992, on a built app (DOBBY_BUILT_APP=<path>/Dobby.app, e.g. after an iOS build). A Debug build keeps the code in
+# Dobby.debug.dylib, a Release build in Dobby: check whichever holds it. The executable binds only the dobby_bdj_*
+# host API to DobbyJDK, defines none of ZeroJDK (wx_shim's DefaultWXWriteMode is ZeroJDK's alone), and DobbyJDK
+# holds HotSpot and the host API.
+if [ -n "${DOBBY_BUILT_APP:-}" ]; then
+  EXE="$DOBBY_BUILT_APP/Dobby" FW="$DOBBY_BUILT_APP/Frameworks/DobbyJDK.framework/DobbyJDK"
+  [ -f "$DOBBY_BUILT_APP/Dobby.debug.dylib" ] && EXE="$DOBBY_BUILT_APP/Dobby.debug.dylib"
+  [ -f "$FW" ] || { echo "FAIL: $DOBBY_BUILT_APP has no Frameworks/DobbyJDK.framework"; exit 1; }
+  BAD=$(nm -m "$EXE" | grep -E '\(from DobbyJDK\)' | grep -vE ' _dobby_bdj_[A-Za-z0-9_]+ \(from DobbyJDK\)' || true)
+  if [ -n "$BAD" ]; then
+    echo "$BAD"; echo "FAIL: the app binds the names above to DobbyJDK; only the dobby_bdj_* host API may"; exit 1
+  fi
+  if nm -gU "$EXE" | grep -qE ' _DefaultWXWriteMode$'; then
+    echo "FAIL: the app defines ZeroJDK's DefaultWXWriteMode: ZeroJDK is linked into it, not only into DobbyJDK"; exit 1
+  fi
+  for sym in _DefaultWXWriteMode _dobby_bdj_shared_vm _JNI_CreateJavaVM; do
+    nm -gU "$FW" | grep -qE " $sym\$" || { echo "FAIL: DobbyJDK does not define $sym"; exit 1; }
+  done
+  echo "PASS: $DOBBY_BUILT_APP keeps ZeroJDK in DobbyJDK.framework and binds only the host API to it (#992)"
+fi
