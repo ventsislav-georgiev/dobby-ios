@@ -1,0 +1,79 @@
+#992: the app embeds this JDK as a dynamic framework (DobbyJDK.framework), because the app executable also links
+another Java runtime defining the same Java_* / JNI_* / JVM_* names. HotSpot and libjava then must look their own
+natives up in their own image, not in the main executable (dlopen(NULL) / RTLD_DEFAULT), and java.home stays
+<executable dir>/lib. Statically linked into the executable, every lookup resolves exactly as before.
+
+--- a/src/hotspot/os/bsd/os_bsd.cpp
++++ b/src/hotspot/os/bsd/os_bsd.cpp
+@@ -492,7 +492,16 @@
+   // sysclasspath, java_home, dll_dir
+   {
+     char *pslash;
++#ifdef __IOS__
++    // The VM may live in an embedded framework, not the executable: java.home stays <executable dir>/lib.
++    char exe[MAXPATHLEN];
++    uint32_t exe_len = (uint32_t)sizeof(exe);
++    if (_NSGetExecutablePath(exe, &exe_len) != 0 || os::realpath(exe, buf, bufsize) == nullptr) {
++      os::jvm_path(buf, bufsize);
++    }
++#else
+     os::jvm_path(buf, bufsize);
++#endif
+ 
+     // Found the full path to libjvm.so.
+     // Now cut the path to <java_home>/jre if we can.
+--- a/src/hotspot/os/posix/os_posix.cpp
++++ b/src/hotspot/os/posix/os_posix.cpp
+@@ -821,7 +821,18 @@
+ }
+ 
+ void* os::get_default_process_handle() {
+-#ifdef __APPLE__
++#ifdef __IOS__
++  // The VM's own image, not the main executable: the VM may live in an embedded framework while the executable links
++  // another Java runtime defining the same Java_* / JNI_* / JIMAGE_* names. Statically linked, this is the executable.
++  Dl_info dli;
++  if (dladdr(CAST_FROM_FN_PTR(void*, os::get_default_process_handle), &dli) != 0 && dli.dli_fname != nullptr) {
++    void* self = ::dlopen(dli.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_FIRST);
++    if (self != nullptr) {
++      return self;
++    }
++  }
++  return (void*)::dlopen(nullptr, RTLD_FIRST);
++#elif defined(__APPLE__)
+   // MacOS X needs to use RTLD_FIRST instead of RTLD_LAZY
+   // to avoid finding unexpected symbols on second (or later)
+   // loads of a library.
+@@ -885,7 +896,12 @@
+ void* os::lookup_function(const char* name) {
+   // This returns the global symbol in the main executable and its dependencies,
+   // as well as shared objects dynamically loaded with RTLD_GLOBAL flag.
++#ifdef __IOS__
++  // Only the VM's own image (get_default_process_handle): the JIMAGE_* / JDK_* entry points it asks for are its own.
++  return dlsym(get_default_process_handle(), name);
++#else
+   return dlsym(RTLD_DEFAULT, name);
++#endif
+ }
+ 
+ int64_t os::ftell(FILE* file) {
+--- a/src/java.base/unix/native/libjava/jni_util_md.c
++++ b/src/java.base/unix/native/libjava/jni_util_md.c
+@@ -43,7 +43,16 @@
+     if (procHandle != NULL) {
+         return procHandle;
+     }
+-#ifdef __APPLE__
++#ifdef __IOS__
++    /* the image libjava is linked into (the VM's framework, or the executable), not always the main executable */
++    Dl_info dli;
++    if (dladdr((void *)&getProcessHandle, &dli) != 0 && dli.dli_fname != NULL) {
++        procHandle = dlopen(dli.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_FIRST);
++    }
++    if (procHandle == NULL) {
++        procHandle = (void*)dlopen(NULL, RTLD_FIRST);
++    }
++#elif defined(__APPLE__)
+     procHandle = (void*)dlopen(NULL, RTLD_FIRST);
+ #else
+     procHandle = (void*)dlopen(NULL, RTLD_LAZY);

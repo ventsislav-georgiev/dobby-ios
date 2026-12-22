@@ -8,10 +8,14 @@
 #                                        BD_FIXTURE) with Tests/bdj-host/xlet as its Xlet, played through libbluray
 #                                        (Vendor/Bluray.xcframework) on the shared VM as the app does, in the simulator:
 #                                        passes when the Xlet's rectangle reaches the ARGB overlay
+#   scripts/bdj-selftest.sh disc-fw <udid>  #992: the same disc, but the host and ZeroJDK come from the built
+#                                        DobbyJDK.framework (DOBBY_JDK_FW, the Frameworks folder of a simulator app build) and the
+#                                        core (Vendor/YtCore.xcframework) is force_loaded into the executable, as in the
+#                                        app: the VM must start and pass its sandbox audit on the framework's own natives
 # Needs scripts/build-bdj-layer-ios.sh's output (bdj-ios/out) and, for sim, scripts/build-jdk-ios.sh's ($JDK_IOS_WORK).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE=${1:?usage: bdj-selftest.sh sim <udid> | mac | disc <udid>}
+MODE=${1:?usage: bdj-selftest.sh sim <udid> | mac | disc <udid> | disc-fw <udid>}
 BDJ=${BDJ_OUT:-$PWD/bdj-ios/out}
 RUN=${BDJ_SELFTEST_DIR:-$PWD/bdj-ios/selftest-$MODE}
 SRC="BDJHost/native/bdj_host.c BDJHost/native/host_media.c BDJHost/native/bdj_sandbox.c Tests/bdj-host/selftest_main.c"
@@ -35,7 +39,7 @@ X="$WORK/out/ZeroJDK.xcframework/ios-arm64-simulator"
 [ -f "$X/libzerojdk.a" ] || { echo "no $X/libzerojdk.a: run scripts/build-jdk-ios.sh" >&2; exit 1; }
 cp -R "$WORK/out/jdk-runtime" "$RUN/lib"
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
-if [ "$MODE" = disc ]; then
+if [ "$MODE" = disc ] || [ "$MODE" = disc-fw ]; then
   JDK="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}"
   FIX="${BD_FIXTURE:-$PWD/../dobby/linux/shell/test/fixtures/bd-menu-fixture.js}"
   BF="$PWD/Vendor/Bluray.xcframework/ios-arm64-simulator"
@@ -45,6 +49,20 @@ if [ "$MODE" = disc ]; then
   "$JDK/bin/javac" --release 8 -nowarn -cp "$BDJ/layer-native.jar" -d "$RUN/xlet" Tests/bdj-host/xlet/DobbyTestXlet.java Tests/bdj-host/xlet/SandboxProbe.java
   "$JDK/bin/jar" cf "$RUN/xlet.jar" -C "$RUN/xlet" .
   node Tests/bdj-host/mkdisc.js "$FIX" "$RUN/xlet.jar" "$RUN/disc"
+  if [ "$MODE" = disc-fw ]; then
+    JF=${DOBBY_JDK_FW:?disc-fw needs DOBBY_JDK_FW=<simulator build products>/Dobby.app/Frameworks}
+    [ -f "$JF/DobbyJDK.framework/DobbyJDK" ] || { echo "no $JF/DobbyJDK.framework: build the app for the simulator" >&2; exit 1; }
+    YT="$PWD/Vendor/YtCore.xcframework/ios-arm64-simulator/libytcore.a"
+    [ -f "$YT" ] || { echo "no $YT: run scripts/fetch-core-package.sh" >&2; exit 1; }
+    # the core first and force_loaded, then the framework: the executable holds the core's JVM_* / Java_* copies, and
+    # the VM (in DobbyJDK) must still find its own (jdk-ios-patches/0002, bdj_sandbox.c's own-image lookups)
+    xcrun --sdk iphonesimulator clang -std=c11 -O1 -Wall -Werror -arch arm64 -mios-simulator-version-min=16.0 -isysroot "$SDK" \
+      -IBDJHost/native -I"$X/Headers" -F"$BF" -F"$JF" Tests/bdj-host/disc_main.c -Wl,-force_load,"$YT" \
+      -framework DobbyJDK -framework Bluray -Wl,-rpath,"$JF" -Wl,-rpath,"$BF" -lc++ -lz $FW -framework Foundation \
+      -framework Security -framework JavaScriptCore -framework SystemConfiguration -framework MobileCoreServices \
+      -framework CFNetwork -o "$RUN/bdj-disc"
+    exec xcrun simctl spawn "$UDID" "$RUN/bdj-disc" "$RUN/bdj" "$RUN/disc" "$RUN/store"
+  fi
   xcrun --sdk iphonesimulator clang -std=c11 -O1 -Wall -Werror -arch arm64 -mios-simulator-version-min=16.0 -isysroot "$SDK" \
     -IBDJHost/native -I"$X/Headers" -F"$BF" BDJHost/native/bdj_host.c BDJHost/native/host_media.c BDJHost/native/bdj_sandbox.c Tests/bdj-host/disc_main.c \
     -framework Bluray -Wl,-rpath,"$BF" -Wl,-force_load,"$X/libzerojdk.a" -lc++ -lz $FW -framework Foundation -framework Security \

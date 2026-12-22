@@ -12,7 +12,7 @@
  *             links are refused to disc code everywhere (see bind_mutators and XletSandbox.audit)
  *   native    NativeLibraries.load of a library not linked into the app asks XletSandbox.checkNative: disc code cannot
  *             load native code
- * The JDK's natives are found by dlsym (linked into the app on iOS) or in java.home's libjava / libnio (the Mac run).
+ * The JDK's natives are found by dlsym in this image (DobbyJDK.framework on iOS) or in java.home's libjava / libnio (the Mac run).
  * Any one missing fails the VM start: no sandbox, no BD-J. */
 #include "bdj_host.h"
 #include <dlfcn.h>
@@ -345,9 +345,20 @@ static const struct mutator {
 #undef BSDN
 };
 
-/* the JDK's native: the app's own symbols (iOS links the JDK in), else java.home/lib/<lib> (the Mac run) */
+/* #992: the image this file is linked into (DobbyJDK.framework in the app, ZeroJDK beside it), and only it: the default search
+ * looks in the app executable first, whose native image (the core) defines the same Java_* names */
+static void *own_image(void) {
+    static void *self;
+    Dl_info dli;
+    if (!self && dladdr((void *)&own_image, &dli) && dli.dli_fname)
+        self = dlopen(dli.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_FIRST);
+    return self;
+}
+
+/* the JDK's native: in this image (iOS links the JDK in beside the host), else java.home/lib/<lib> (the Mac run) */
 static void *jdk_symbol(const char *home, const char *lib, const char *name) {
-    void *p = dlsym(RTLD_DEFAULT, name);
+    void *self = own_image();
+    void *p = self ? dlsym(self, name) : NULL;
     if (p || !home) return p;
     char path[1024];
     snprintf(path, sizeof path, "%s/lib/%s", home, lib);
