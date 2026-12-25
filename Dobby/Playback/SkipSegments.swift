@@ -27,6 +27,8 @@ struct SkipSegments: Equatable {
     var recapMode = Mode.button
     var creditsMode = Mode.button
     var hasNext = false
+    /// #1035: a guess at how long before the end the credits start, for an episode without `credits`.
+    var creditsFromEnd: Double?
 
     /// An auto-skip needs the times measured on this cut: within 20 s of the actual duration,
     /// unless the segment starts at the beginning (within `startAnchor` of 0).
@@ -35,6 +37,13 @@ struct SkipSegments: Equatable {
 
     func segment(_ k: Kind) -> Segment? { k == .intro ? intro : recap }
     func mode(_ k: Kind) -> Mode { k == .intro ? introMode : recapMode }
+
+    /// The measured credits start, else the guess once the duration is known and longer than it.
+    func creditsStart(duration: Double) -> Double? {
+        if let credits { return credits.start }
+        guard let creditsFromEnd, creditsFromEnd > 0, duration.isFinite, duration > creditsFromEnd else { return nil }
+        return duration - creditsFromEnd
+    }
 
     /// Mode auto, a confident segment, and a start at the beginning or a length that is unknown
     /// or matches this duration.
@@ -74,7 +83,8 @@ extension SkipSegments: Decodable {
         self.init(intro: segment(c, "intro", needsEnd: true), recap: segment(c, "recap", needsEnd: true),
                   credits: segment(c, "credits", needsEnd: false), length: num(c, "length"),
                   introMode: mode("intro"), recapMode: mode("recap"), creditsMode: mode("credits"),
-                  hasNext: (try? c?.decode(Bool.self, forKey: Key("hasNext"))).flatMap { $0 } ?? false)
+                  hasNext: (try? c?.decode(Bool.self, forKey: Key("hasNext"))).flatMap { $0 } ?? false,
+                  creditsFromEnd: num(c, "creditsFromEnd"))
     }
 }
 
@@ -144,11 +154,13 @@ struct SkipState: Equatable {
             skipped = nil
         }
 
-        // Credits: from credits.start on; seeking back before it hides the button again.
-        let atCredits = skip.hasNext && skip.creditsMode != .off && skip.credits.map { position >= $0.start } == true
+        // Credits: from their start on; seeking back before it hides the button again. Only a
+        // measured start counts down: a guess (#1035) shows the button and nothing more.
+        let atCredits = skip.hasNext && skip.creditsMode != .off
+            && skip.creditsStart(duration: duration).map { position >= $0 } == true
         if atCredits, !nextShown {
             nextShown = true
-            if skip.creditsMode == .auto { countdownEnd = position + Self.countdownSeconds }
+            if skip.creditsMode == .auto, skip.credits != nil { countdownEnd = position + Self.countdownSeconds }
         } else if !atCredits, nextShown {
             nextShown = false; countdownEnd = nil
         }

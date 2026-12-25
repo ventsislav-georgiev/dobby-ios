@@ -206,6 +206,8 @@ enum SkipSegmentsCheck {
         _ = run(&s, segments(), [1300])
         check(s.nextShown && s.countdown == 10, "reaching the credits again starts a fresh countdown")
 
+        guessChecks()
+
         // A new playback starts over (a skipped intro skips again in the next episode).
         s = SkipState()
         _ = run(&s, segments(), [84])
@@ -254,6 +256,72 @@ enum SkipSegmentsCheck {
         print("PASS: SkipSegments auto/button/off per segment, confident, the 20 s length tolerance incl. null, "
               + "once-per-playback auto-skip with the button on seek-back, the 3 s label, the 15 s button window with re-entry, button as the default mode, credits with hasNext "
               + "false/off/button/auto, the 10 s countdown and its cancel, next on a natural end inside the countdown, an absent skip; PlayNativePayload "
-              + "decodes skip, absent, null and malformed (#560)")
+              + "decodes skip, absent, null and malformed (#560); a guessed credits start shows the button only (#1035)")
+    }
+
+    /// #1035: a payload's skip with a guess and hasNext, plus any extra fields.
+    static func guess(_ fromEnd: String, hasNext: Bool = true, _ extra: String = "") -> SkipSegments? {
+        let p = PlayNativePayload.decode(#"{"ref":"a","skip":{"hasNext":\#(hasNext),"creditsFromEnd":\#(fromEnd)\#(extra)}}"#)
+        check(p?.skip != nil, "a skip with only hasNext and creditsFromEnd \(fromEnd) decodes")
+        return p?.skip
+    }
+
+    static func creditsMode(_ m: String) -> String { #","mode":{"credits":"\#(m)"}"# }
+
+    static func guessChecks() {
+        var s = SkipState()
+        _ = run(&s, guess("45"), [1384.9])
+        check(!s.nextShown, "before the guessed start no button")
+        _ = run(&s, guess("45"), [1385])
+        check(s.nextShown, "the guessed start shows Next episode")
+        _ = run(&s, guess("45"), [1300])
+        check(!s.nextShown, "a seek back before the guessed start hides it")
+        _ = run(&s, guess("45"), [1400])
+        check(s.nextShown, "reaching the guessed start again shows it")
+
+        // Never a countdown, a jump or a next on the natural end, whatever the mode.
+        for mode in ["auto", "button"] {
+            s = SkipState()
+            for position in stride(from: 1385.0, through: 1430, by: 1) {
+                check(run(&s, guess("45", creditsMode(mode)), [position]) == [nil], "a guess never fires next (\(mode))")
+                check(s.nextShown && s.countdown == nil, "a guess shows the button without a countdown (\(mode))")
+                check(!s.nextOnNaturalEnd(ref: "r1", failed: false), "the end after a guess ends plainly (\(mode))")
+            }
+        }
+
+        // A measured credits.start wins, on either side of the guess.
+        let measured = #","credits":{"start":1380}"# + creditsMode("auto")
+        s = SkipState()
+        _ = run(&s, guess("100", measured), [1350])
+        check(!s.nextShown, "an earlier guess does not beat the measured start")
+        s = SkipState()
+        _ = run(&s, guess("10", measured), [1380])
+        check(s.nextShown && s.countdown == 10, "a measured start beside a later guess still counts down")
+
+        // The duration: unknown or not longer than the guess shows nothing; it may arrive late or change.
+        s = SkipState()
+        for duration in [0, -1, Double.nan, .infinity, 45, 30] {
+            _ = run(&s, guess("45"), [1400], duration: duration)
+            check(!s.nextShown, "a guess on duration \(duration) shows nothing")
+        }
+        _ = run(&s, guess("45"), [1400])
+        check(s.nextShown, "a duration that arrives late shows the button")
+        _ = run(&s, guess("45"), [1400], duration: 1500)
+        check(!s.nextShown, "a longer duration moves the guessed start")
+        _ = run(&s, guess("45"), [1455], duration: 1500)
+        check(s.nextShown, "and the button shows at the new start")
+
+        // Nothing without a next episode, with mode off, or with an unusable or absent guess.
+        for (skip, what) in [(guess("45", hasNext: false), "hasNext false"), (guess("45", creditsMode("off")), "mode off"),
+                             (guess("0"), "zero"), (guess("-45"), "negative"), (guess("null"), "null"),
+                             (guess(#""x""#), "a string"),
+                             (PlayNativePayload.decode(#"{"ref":"a","skip":{"hasNext":true}}"#)?.skip, "absent")] {
+            s = SkipState()
+            _ = run(&s, skip, [1420, 1430])
+            check(!s.nextShown, "a guess shows nothing: \(what)")
+        }
+        s = SkipState()
+        _ = run(&s, guess("45", #","intro":null,"recap":null,"credits":null,"length":null"#), [1420])
+        check(s.nextShown, "credits null reads as no measured start")
     }
 }
