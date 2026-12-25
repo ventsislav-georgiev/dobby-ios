@@ -29,8 +29,10 @@ extension PlayerControls {
     /// Android CATALOG_SUBTITLE_TIMEOUT_MS.
     private static let catalogTimeoutNs: UInt64 = 60_000_000_000
 
-    private var subtitlePriority: [String] {
-        SubtitleOrdering.languagePriority(playback?.request?.preferredSubtitleLang,
+    private var subtitlePriority: [String] { Self.subtitlePriority(playback) }
+
+    private static func subtitlePriority(_ p: PlaybackCoordinator?) -> [String] {
+        SubtitleOrdering.languagePriority(p?.request?.preferredSubtitleLang,
                                           deviceLanguage: Locale.current.language.languageCode?.identifier)
     }
 
@@ -42,13 +44,11 @@ extension PlayerControls {
         for info in model.subtitleInfos {
             let sel = model.selectedSubtitleInfo?.subtitleID == info.subtitleID
             let label = Self.subtitleLabel(info)
-            let lang = info is URLSubtitleInfo
-                ? subtitleLang(ofLabel: info.name, p, priority: priority)
-                : SubtitleOrdering.normalize((info as? MediaPlayerTrack)?.languageCode)
             rows.append(SubtitleRow(id: info.subtitleID, label: label,
-                                    key: SubtitleSortKey(lang: lang, sdh: SubtitleOrdering.isSdh(info.name), rank: 0),
+                                    key: SubtitleSortKey(lang: Self.subtitleLang(info, p),
+                                                         sdh: SubtitleOrdering.isSdh(info.name), rank: 0),
                                     selected: sel, pick: { [weak self] in
-                model.selectedSubtitleInfo = info
+                p.pickSubtitle(info)
                 self?.flash(L("Subtitles: \(label)"))
             }))
         }
@@ -75,14 +75,16 @@ extension PlayerControls {
         return "Embedded - " + (flag.isEmpty ? "" : flag + " ") + info.name
     }
 
-    /// A sideloaded subtitle's language: the catalog entry or payload track carrying the same
-    /// label, else the flag in the label (SubtitleOrdering.languageFromLabel).
-    private func subtitleLang(ofLabel name: String, _ p: PlaybackCoordinator, priority: [String]) -> String? {
+    /// An embedded track's own language. A sideloaded subtitle's: the catalog entry or payload track carrying
+    /// the same label, else the flag in the label (SubtitleOrdering.languageFromLabel).
+    static func subtitleLang(_ info: any SubtitleInfo, _ p: PlaybackCoordinator) -> String? {
+        guard info is URLSubtitleInfo else { return SubtitleOrdering.normalize((info as? MediaPlayerTrack)?.languageCode) }
+        let name = info.name
         if let e = p.subtitleCatalog.first(where: { $0.label == name }) { return SubtitleOrdering.normalize(e.lang) }
         if let t = p.request?.subs?.first(where: { ($0.label ?? $0.lang) == name }) {
             return SubtitleOrdering.normalize(t.lang)
         }
-        return SubtitleOrdering.languageFromLabel(name, priority: priority)
+        return SubtitleOrdering.languageFromLabel(name, priority: subtitlePriority(p))
     }
 
     private func requestCatalogSubtitle(_ id: String, _ p: PlaybackCoordinator) {
@@ -113,7 +115,7 @@ extension PlayerControls {
         let ordered = SubtitleOrdering.order(all.map(\.key), priority: priority)
         let model = p.player.subtitleModel
         var items = [OSDItem(id: "off", label: L("Off"), selected: model.selectedSubtitleInfo == nil) { [weak self] in
-            model.selectedSubtitleInfo = nil
+            p.pickSubtitle(nil)
             self?.flash(L("Subtitles off"))
         }]
         var shown = 0

@@ -71,9 +71,16 @@ extension PlayerControls {
                                          season: req.video?.season, episode: req.video?.episode)
                 : nil
             aspect.titleKey = StretchMemory.key(videoId: req.videoId, titleKey: title, url: req.url ?? req.videoUrl)
+            if req.allowBookmarks == true, req.videoId == nil, req.isoUrl == nil, req.isoFiles == nil {   // #1034
+                aspect.showKey = StretchMemory.showKey(imdbId: req.video?.imdbId, type: req.video?.type)
+            }
         }
-        if let row = AspectStore.loadMemory().rows[aspect.titleKey], let r = aspect.restore(row) {
-            let what = r.knob == "zoom" ? "scale" : row.m == "manual" ? "stretch height" : "auto stretch"
+        let saved = AspectStore.loadMemory()
+        var memory = saved
+        let restored = aspect.restore(from: &memory, now: Date().timeIntervalSince1970)
+        if memory != saved { AspectStore.saveMemory(memory) }
+        if let r = restored {
+            let what = r.knob == "zoom" ? "scale" : aspect.stretchFromAuto ? "auto stretch" : "stretch height"
             if r.percent != 100 { flash("Restored \(what): \(r.percent)%") }   // 100: the sampler's "none needed"
             return
         }
@@ -111,7 +118,9 @@ extension PlayerControls {
 
     /// One arrow step or Reset (Android cycleAspectAdjust).
     func adjustAspect(_ knob: AspectModel.Knob, _ dir: Int) {
-        if let memKnob = aspect.adjust(knob, dir, portrait: aspectPortrait) { rememberAspect(knob: memKnob, source: "manual") }
+        // #1034: a show keeps every knob, the width and position too.
+        let memKnob = aspect.adjust(knob, dir, portrait: aspectPortrait) ?? (aspect.showKey.isEmpty ? nil : "stretchV")
+        if let memKnob { rememberAspect(knob: memKnob, source: "manual") }
         applyAspect()
     }
 
