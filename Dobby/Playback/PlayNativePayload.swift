@@ -14,6 +14,7 @@ struct PlayNativePayload: Decodable {
     let preferredSubtitleLang: String?
     let preferredAudioLang: String?
     let subtitleMode: String?    // #586 "on" | "forced" | "off"; read through SubtitleMode(_:), missing or unknown is on
+    let subtitlePick: SubtitlePick?   // #1034 the show's own hand pick, tried before the automatic rule
     let allowBookmarks: Bool?
     let subs: [SubtitleTrack]?
 
@@ -46,6 +47,34 @@ struct PlayNativePayload: Decodable {
     let isoFiles: [String: DiscFileEntry]?
     let isoMode: String?
     let isoPlaylist: Int?
+
+    /// #1034: { lang, kind: "normal" | "sdh" | "forced", online }. Decoding never throws, as sponsorBlock below.
+    struct SubtitlePick: Decodable {
+        let lang: String?
+        let kind: String?
+        let online: Bool
+        private enum K: String, CodingKey { case lang, kind, online }
+        init(from decoder: Decoder) {
+            let c = try? decoder.container(keyedBy: K.self)
+            lang = try? c?.decode(String.self, forKey: .lang)
+            kind = try? c?.decode(String.self, forKey: .kind)
+            online = (try? c?.decode(Bool.self, forKey: .online)) ?? false
+        }
+    }
+
+    /// #1034: what window.dobbyNativeSubtitlePicked (js/21 handleSubtitlePicked) gets for a hand pick, `kind` nil
+    /// for Off; nil for a trailer or YouTube, which keep nothing. `video` serves a page reloaded during the play.
+    func subtitlePicked(kind: String?, lang: String?, online: Bool) -> [String: Any]? {
+        guard allowBookmarks == true, videoId == nil, playbackKind == nil else { return nil }
+        let meta = ["imdbId": video?.imdbId, "type": video?.type, "season": video?.season, "episode": video?.episode]
+        var out: [String: Any] = ["ref": ref, "video": meta.compactMapValues { $0 }]
+        if let kind {
+            out["lang"] = lang ?? "und"; out["kind"] = kind; out["online"] = online
+        } else {
+            out["off"] = true
+        }
+        return out
+    }
 
     /// One isoFiles entry, read leniently: a field of the wrong type is left out (the folder map then skips the
     /// entry) instead of failing the whole payload's decode.

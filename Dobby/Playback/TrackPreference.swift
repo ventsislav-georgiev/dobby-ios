@@ -44,6 +44,25 @@ enum TrackPreference {
         }
     }
 
+    /// #1034: the track closest to the show's own subtitle pick (payload subtitlePick), tried before the
+    /// automatic rule in every mode: its language in its kind, else in another kind; nil when none has it.
+    static func pickLike(_ trackLangs: [String?], kinds: [String], lang: String?, kind: String?) -> Int? {
+        guard let want = normalize(lang) else { return nil }
+        let langs = trackLangs.map(normalize)
+        for k in [kind ?? "normal", "normal", "sdh", "forced"] {
+            if let i = langs.indices.first(where: { langs[$0] == want && kinds[$0] == k }) { return i }
+        }
+        return nil
+    }
+
+    /// #1034: a track's kind in the page's words (js/17 subtitleTrackKind). KSPlayer writes the hearing
+    /// impaired mark into the name; `forced` is the stream's own mark.
+    static func kind(_ name: String, forced: Bool) -> String {
+        let sdh = #"(?<![a-z])(sdh|hearing[ -]?impaired|closed captions?|cc)(?![a-z])"#
+        if name.range(of: sdh, options: [.regularExpression, .caseInsensitive]) != nil { return "sdh" }
+        return forced || isForcedLabel(name) ? "forced" : "normal"
+    }
+
     /// A forced marking in a track's title or label ("English (Forced)", "eng.forced").
     static func isForcedLabel(_ name: String?) -> Bool {
         name?.range(of: #"(?<![a-z])forced(?![a-z])"#, options: [.regularExpression, .caseInsensitive]) != nil

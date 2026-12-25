@@ -45,6 +45,8 @@ struct AspectModel: Equatable {
     /// Decoded frame size (0 until the first load) and the per-title memory key ("" = none).
     var videoWidth = 0.0, videoHeight = 0.0
     var titleKey = ""
+    /// #1034: the key a series' manual changes are kept under, for all its episodes ("" = not a series).
+    var showKey = ""
 
     var videoAspect: Double { videoWidth > 0 && videoHeight > 0 ? videoWidth / videoHeight : 0 }
 
@@ -279,6 +281,39 @@ struct AspectModel: Equatable {
         }
         return (knob, p)
     }
+
+    /// #1034: every knob a show keeps; nil when all sit at their defaults. A nil mode is one nobody picked. An auto
+    /// fill under a changed width or position is not the user's height.
+    var showKnobs: StretchMemory.Knobs? {
+        let picked = modePicked && (orientationDefault || mode != .original)
+        let k = StretchMemory.Knobs(mode: picked ? mode.rawValue : nil, v: stretchFromAuto ? 100 : stretchV,
+                                    h: stretchH, z: zoom, y: offsetY)
+        return k == StretchMemory.Knobs() ? nil : k
+    }
+
+    /// #1034: the show's knobs on this video, false when its shape is not the one they were set on.
+    mutating func restoreShow(_ row: StretchMemory.Row) -> Bool {
+        guard let all = row.all, StretchMemory.sameShape(row.va ?? 0, videoAspect) else { return false }
+        func pct(_ p: Int) -> Int { (Self.minPercent...Self.maxPercent).contains(p) ? p : 100 }
+        let picked = all.mode.flatMap(Mode.init(rawValue:))
+        mode = picked ?? .original; modePicked = picked != nil
+        stretchV = pct(all.v); stretchH = pct(all.h); zoom = pct(all.z)
+        offsetY = Self.offsetRange.contains(all.y) ? all.y : 0
+        userAdjusted = modePicked || stretchV != 100 || zoom != 100   // width or position alone leaves the auto fill on
+        return true
+    }
+
+    /// The start of a play: the show's row (its date renewed, so a show still watched does not age out), else this
+    /// title's own. A series ignores a manual row of one episode, which an older app wrote. Returns the knob and
+    /// percent to announce, nil when the auto fill may still run.
+    mutating func restore(from m: inout StretchMemory, now: Double) -> (knob: String, percent: Int)? {
+        if let row = m.rows[showKey], restoreShow(row) {
+            m.rows[showKey]?.t = now
+            if userAdjusted { return stretchV != 100 ? ("stretchV", stretchV) : ("zoom", zoom) }
+        }
+        guard let row = m.rows[titleKey], showKey.isEmpty || row.m != "manual" else { return nil }
+        return restore(row)
+    }
 }
 
 /// Android LetterboxDetector and the sampler's constants: a 128 x 216 downscale of the frame,
@@ -322,8 +357,14 @@ enum Letterbox {
 }
 
 /// Per-title stretch memory (Android stretch_memory/map, #153/#179/#180): one row per title,
-/// 10 titles, 30 days, oldest "t" evicted first.
+/// 10 titles, 30 days, oldest "t" evicted first. #1034: a series' manual changes are one row per show, 10 shows
+/// beside the 10 titles, so a season's auto rows cannot push a show out.
 struct StretchMemory: Codable, Equatable {
+    struct Knobs: Codable, Equatable {
+        var mode: Int?      // AspectModel.Mode, nil = not picked
+        var v = 100, h = 100, z = 100, y = 0
+    }
+
     struct Row: Codable, Equatable {
         var p: Int          // whole percent
         var k: String       // knob: "stretchV" or "zoom"
@@ -331,6 +372,8 @@ struct StretchMemory: Codable, Equatable {
         var cap: Int        // capStamp at save; an auto row restores only under the same one
         var n: Double?      // fill factor an auto row was picked from
         var t: Double       // saved at, seconds since 1970
+        var all: Knobs?     // #1034, a show row only: every knob
+        var va: Double?     // and the shape of the video it was set on
     }
 
     static let maxEntries = 10
@@ -359,23 +402,41 @@ struct StretchMemory: Codable, Equatable {
         return "\(imdbId)_\(type)_s\(season)e\(episode)"
     }
 
+    /// #1034: the show's key, bridge.js aspectKey's "tt1_series"; "" for anything but a series.
+    static func showKey(imdbId: String?, type: String?) -> String {
+        guard let imdbId, !imdbId.isEmpty, type == "series" else { return "" }
+        return "\(imdbId)_series"
+    }
+
+    /// #1034: 4:3 in a 16:9 show keeps its own picture, crops of one format share it. An unknown shape (0) fits.
+    static func sameShape(_ a: Double, _ b: Double) -> Bool {
+        a <= 0 || b <= 0 || max(a, b) / min(a, b) <= 1.10
+    }
+
     /// Android loadStretchMemory: drop rows past the TTL.
     mutating func prune(now: Double) { rows = rows.filter { now - $0.value.t <= Self.ttl } }
 
     /// Android rememberAspectAdjust + saveStretchMemory. A manual choice leaving stretch height and
     /// scale both at 100 % removes the row (#180), so the auto fill runs again next time.
+    /// #1034: a manual choice on a series goes to its show's row instead, gone when every knob is at its default.
     mutating func remember(key: String, aspect a: AspectModel, knob: String, source: String, now: Double) {
         guard !key.isEmpty else { return }
         prune(now: now)
-        if source == "manual" && a.stretchV == 100 && a.zoom == 100 {
+        if source == "manual" && !a.showKey.isEmpty {
+            rows[a.showKey] = a.showKnobs.map {
+                Row(p: knob == "zoom" ? $0.z : $0.v, k: knob, m: source, cap: Self.capStamp(a.autoLevel), n: nil, t: now,
+                    all: $0, va: a.videoAspect > 0 ? a.videoAspect : nil)
+            }
+        } else if source == "manual" && a.stretchV == 100 && a.zoom == 100 {
             rows[key] = nil
         } else {
             rows[key] = Row(p: knob == "zoom" ? a.zoom : a.stretchV, k: knob, m: source,
                             cap: Self.capStamp(a.autoLevel),
                             n: source == "auto" && a.autoNeed > 0 ? a.autoNeed : nil, t: now)
         }
-        while rows.count > Self.maxEntries, let oldest = rows.min(by: { $0.value.t < $1.value.t })?.key {
-            rows[oldest] = nil
+        for shows in [false, true] {
+            let kept = rows.filter { ($0.value.all != nil) == shows }.sorted { $0.value.t > $1.value.t }
+            for old in kept.dropFirst(Self.maxEntries) { rows[old.key] = nil }
         }
     }
 }

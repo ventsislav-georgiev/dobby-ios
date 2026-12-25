@@ -61,6 +61,28 @@ enum SubtitleModeCheck {
         for name in ["English", "English SDH", "Unforced cut", "forcedly", nil] as [String?] {
             check(!TrackPreference.isForcedLabel(name), "label: \(name ?? "nil") is not forced")
         }
+
+        // #1034: the show's own pick in the payload; an odd one never costs the payload.
+        let pick = PlayNativePayload.decode(#"{"ref":"r","subtitlePick":{"lang":"en","kind":"sdh","online":true}}"#)?.subtitlePick
+        check(pick?.lang == "en" && pick?.kind == "sdh" && pick?.online == true, "decode: subtitlePick")
+        for odd in [#""en""#, "null", #"{"lang":1,"online":"yes"}"#] {
+            let p = PlayNativePayload.decode(#"{"ref":"r","subtitlePick":\#(odd)}"#)
+            check(p != nil && p?.subtitlePick?.lang == nil && p?.subtitlePick?.online != true, "decode: an odd subtitlePick is no pick")
+        }
+
+        // What the page is told of a hand pick (js/21 handleSubtitlePicked).
+        let show = #""allowBookmarks":true,"video":{"imdbId":"tt1","type":"series","season":1,"episode":2}"#
+        func told(_ fields: String, _ kind: String?, _ lang: String?, _ online: Bool = false) -> NSDictionary? {
+            PlayNativePayload.decode("{\"ref\":\"r\",\(fields)}")?.subtitlePicked(kind: kind, lang: lang, online: online) as NSDictionary?
+        }
+        let video = ["imdbId": "tt1", "type": "series", "season": "1", "episode": "2"]
+        check(told(show, nil, nil) == ["ref": "r", "video": video, "off": true], "picked: Off")
+        check(told(show, "sdh", "en", true) == ["ref": "r", "video": video, "lang": "en", "kind": "sdh", "online": true], "picked: a track")
+        check(told(show, "normal", nil) == ["ref": "r", "video": video, "lang": "und", "kind": "normal", "online": false],
+              "picked: a track without a language")
+        check(told(show.replacingOccurrences(of: "true", with: "false"), nil, nil) == nil, "picked: never for a trailer")
+        check(told(show + #","videoId":"v""#, nil, nil) == nil && told(show + #","playbackKind":"smarttube""#, nil, nil) == nil,
+              "picked: never for YouTube")
         print("SubtitleModeCheck: all checks passed")
     }
 }

@@ -92,6 +92,64 @@ enum AspectModelCheck {
         r = AspectModel()
         check(r.restore(autoRow) == nil, "Off ignores an auto row")
 
+        // #1034: a series keeps its manual changes per show, every knob; episodes keep their own auto rows.
+        func episode(_ n: Int, _ w: Double = 1920, _ h: Double = 1080) -> AspectModel {
+            var a = AspectModel(); a.videoWidth = w; a.videoHeight = h; a.autoLevel = 100
+            a.titleKey = StretchMemory.titleKey(imdbId: "tt1", type: "series", season: "1", episode: "\(n)")!
+            a.showKey = StretchMemory.showKey(imdbId: "tt1", type: "series")
+            return a
+        }
+        check(episode(1).showKey == "tt1_series" && StretchMemory.showKey(imdbId: "tt1", type: "movie") == ""
+              && StretchMemory.showKey(imdbId: nil, type: "series") == "", "only a series has a show key")
+        func save(_ a: AspectModel, _ source: String, _ m: inout StretchMemory, _ now: Double) {
+            m.remember(key: a.titleKey, aspect: a, knob: "stretchV", source: source, now: now)
+        }
+        var shows = StretchMemory()
+        var e1 = episode(1)
+        e1.adjust(.mode, 1); e1.adjust(.stretchV, 1); e1.adjust(.stretchH, -1); e1.adjust(.zoom, 1); e1.adjust(.offsetY, 1)
+        save(e1, "manual", &shows, 1000)
+        check(Array(shows.rows.keys) == ["tt1_series"], "a manual change on an episode is the show's row")
+        var e2 = episode(2, 1920, 1036)
+        check(e2.restore(from: &shows, now: 2000)! == ("stretchV", 105) && e2.showKnobs == e1.showKnobs
+              && e2.mode == .stretch && e2.modePicked && e2.stretchH == 95 && e2.zoom == 105 && e2.offsetY == 5 && e2.userAdjusted,
+              "the next episode restores every knob")
+        check(shows.rows["tt1_series"]?.t == 2000, "a show in use has its date renewed")
+        var old = episode(3, 1440, 1080)
+        check(old.restore(from: &shows, now: 3000) == nil && old.showKnobs == nil && shows.rows["tt1_series"]?.t == 2000,
+              "4:3 takes nothing from a 16:9 show and the row stays")
+        check(StretchMemory.sameShape(2.39, 2.2) && !StretchMemory.sameShape(2.39, 1.78) && StretchMemory.sameShape(0, 1.78),
+              "the shape rule is 10 %, an unknown shape fits")
+        // An older app's row of one episode: decodes, never comes back on a series, still does on a film.
+        let stored = #"{"rows":{"tt1_series_s1e4":{"p":120,"k":"stretchV","m":"manual","cap":20000,"t":1},"tt2_movie":{"p":115,"k":"zoom","m":"manual","cap":20000,"t":1}}}"#
+        var legacy = try! JSONDecoder().decode(StretchMemory.self, from: Data(stored.utf8))
+        var e4 = episode(4)
+        check(e4.restore(from: &legacy, now: 2) == nil && e4.stretchV == 100, "a stale manual row of one episode is ignored")
+        var film = AspectModel(); film.titleKey = "tt2_movie"
+        check(film.restore(from: &legacy, now: 2)! == ("zoom", 115) && legacy.rows["tt2_movie"]?.t == 1,
+              "a film restores its own row as before")
+        check(try! JSONDecoder().decode(StretchMemory.self, from: JSONEncoder().encode(shows)) == shows, "a show row round-trips")
+        // Width alone leaves the auto fill on, and the auto height is not saved as the user's.
+        var wide = episode(5); wide.stretchV = 134; wide.stretchFromAuto = true; wide.autoApplied = true; wide.autoNeed = 1.34
+        save(wide, "auto", &shows, 3000)
+        wide.adjust(.stretchH, 1); save(wide, "manual", &shows, 3001)
+        check(shows.rows["tt1_series"]?.all == StretchMemory.Knobs(h: 105) && shows.rows["tt1_series_s1e5"]?.m == "auto",
+              "an auto fill stays the episode's, out of the show's row")
+        var again = episode(5)
+        check(again.restore(from: &shows, now: 3002)! == ("stretchV", 134) && again.stretchH == 105 && again.stretchFromAuto,
+              "the episode's auto row comes back beside the show's width")
+        // Reset, or every knob back at default, ends it; a phone's picked Original is a choice.
+        again.adjust(.reset, 1); save(again, "manual", &shows, 3003)
+        check(shows.rows["tt1_series"] == nil, "Reset deletes the show's row")
+        var phone = episode(6); phone.orientationDefault = true; phone.adjust(.mode, 1)
+        check(phone.mode == .original && phone.showKnobs?.mode == 0, "Original picked on a phone is kept")
+        save(phone, "manual", &shows, 3004)
+        var phone2 = episode(7); phone2.orientationDefault = true
+        _ = phone2.restore(from: &shows, now: 3005)
+        check(phone2.effectiveMode(portrait: false) == .original, "and the next episode shows it")
+        // A season of auto rows does not push a show out, nor shows the films.
+        for i in 10..<25 { save(episode(i), "auto", &shows, 4000 + Double(i)) }
+        check(shows.rows["tt1_series"] != nil && shows.rows.count == 11, "ten titles beside the shows")
+
         // #477 letterbox detector (Android LetterboxDetector): a 128 x 216 luma frame, bars dark.
         func frame(top: Int, bottom: Int, picture: UInt8 = 200, rows: [Int: UInt8] = [:]) -> [UInt8] {
             let w = Letterbox.sampleW, h = Letterbox.sampleH

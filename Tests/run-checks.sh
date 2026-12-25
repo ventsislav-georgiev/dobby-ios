@@ -142,6 +142,7 @@ reads = {
     "REMOTEWIRINGPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "SPONSORWIRINGPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "SUBTITLEMODEWIRINGPY": ([SW], ['src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")'], []),
+    "SHOWCHOICEWIRINGPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "BACKGROUNDVIDEOWIRINGPY": ([SW], ['src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")'], []),
     "FULLSCREENTITLEBARPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "SHARELINKPY": ([SW], ['link = strip_swift(open("Shared/YouTubeLink.swift").read(), "YouTubeLink.swift")',
@@ -459,6 +460,38 @@ if src.count("TrackPreference.pickSubtitle(") != 1 or "priority: subPriority, mo
     fail("the subtitle auto-pick must go through pickSubtitle with the payload's mode, once, and nothing else may set autoSelectEmbedSubtitle")
 print("PASS: the subtitle auto-pick, the page default flag and KSPlayer's embedded fallback are gated on subtitleMode (#586)")
 SUBTITLEMODEWIRINGPY
+
+# #1034: a show keeps its subtitles and stretching: the pure rules (TrackPreferenceCheck, SubtitleModeCheck,
+# AspectModelCheck) only hold if the player calls them. A hand pick, and nothing else, goes through pickSubtitle.
+python3 - <<'SHOWCHOICEWIRINGPY'
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+src = {}
+for path in ("Dobby/Playback/PlaybackCoordinator.swift", "Dobby/Playback/SubtitleSheet.swift", "Dobby/Playback/AspectSheet.swift"):
+    src[path] = strip_swift(open(path).read(), path)
+pc, sheet, aspect = src.values()
+for text, needle, count, why in [
+    (pc, "        if let i = like ?? auto {\n", 1, "the show's own pick comes before the automatic rule"),
+    (pc, "        let like = pageFlagged && req.subtitlePick?.online == true ? nil : TrackPreference.pickLike(\n", 1,
+     "the show's own pick is read in every mode"),
+    (pc, "pickSubtitle(nil)", 1, "a remote's Off is a hand pick"),
+    (pc, "pickSubtitle(infos[i])", 1, "a remote's track is a hand pick"),
+    (pc, "window.dobbyNativeSubtitlePicked(", 1, "one place tells the page"),
+    (sheet, "p.pickSubtitle(info)\n", 1, "the sheet's track rows are hand picks"),
+    (sheet, "p.pickSubtitle(nil)\n", 1, "the sheet's Off is a hand pick"),
+    (sheet, "selectedSubtitleInfo = ", 0, "the sheet selects through pickSubtitle only"),
+    (aspect, "            if req.allowBookmarks == true, req.videoId == nil, req.isoUrl == nil, req.isoFiles == nil {\n", 1,
+     "no show key for a trailer, YouTube or a disc"),
+    (aspect, "aspect.showKey = StretchMemory.showKey(imdbId: req.video?.imdbId, type: req.video?.type)\n", 1, "the session gets its show key"),
+    (aspect, "aspect.restore(from: &memory, ", 1, "the session starts from the show's row"),
+    (aspect, "?? (aspect.showKey.isEmpty ? nil : \"stretchV\")\n", 1, "width and position are kept for a show"),
+]:
+    if text.count(needle) != count:
+        sys.stderr.write("FAIL: %s: expected %d of %r, found %d (#1034)\n" % (why, count, needle, text.count(needle)))
+        sys.exit(1)
+print("PASS: a hand pick is told to the page, the show's subtitle pick and stretching are read at the start of a play (#1034)")
+SHOWCHOICEWIRINGPY
 
 # #613: the lifecycle policy (keep audio in the background, park the FFmpeg engine's video, resync
 # on return with a seek to a keyframe), then its wiring in the coordinator: background play on, both
@@ -3771,7 +3804,7 @@ def fail(msg):
 EXPECTED = {
     "dobbyNativeDownloadProgress", "dobbyNativeAudioRoute", "dobbyNativeVoiceCommand",
     "dobbyNativeRequestSubtitle", "dobbyNativePlaybackEnded", "dobbyNativePlaybackProgress",
-    "dobbyNativeBookmarkRequest", "dobbyNativeSubtitleTracks",
+    "dobbyNativeBookmarkRequest", "dobbyNativeSubtitleTracks", "dobbyNativeSubtitlePicked",
     # #541: the native remote player's controls (RemoteButton.js), the one page callback outside dobbyNative*.
     "dobbyRemoteControl",
 }

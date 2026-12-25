@@ -310,6 +310,7 @@ final class PlaybackCoordinator: ObservableObject {
         currentVideoUrl = req.videoUrl
         resumeSeconds = nil
         attached = []
+        forcedSubtitles = []
         // Clear the reused KSPlayer state so the OSD never shows the PREVIOUS video's
         // length / resume position before the new stream reports its own.
         player.timemodel.currentTime = 0
@@ -428,6 +429,19 @@ final class PlaybackCoordinator: ObservableObject {
 
     /// The payload's subtitle tracks as attached on first open, with their languages.
     private var attached: [(info: URLSubtitleInfo, lang: String?)] = []
+    /// The forced tracks as read at open: KSPlayer's mark on an image track is its enabled flag, which any pick sets.
+    private var forcedSubtitles: Set<String> = []
+
+    /// #1034: a subtitle picked by hand, in the sheet or by a remote (nil: Off), for the page to keep for the show.
+    /// Never the player's own choice, nor a catalog row: the page keeps that one when it attaches it.
+    func pickSubtitle(_ info: (any SubtitleInfo)?) {
+        player.subtitleModel.selectedSubtitleInfo = info
+        let kind = info.map { TrackPreference.kind($0.name, forced: forcedSubtitles.contains($0.subtitleID)) }
+        guard let picked = request?.subtitlePicked(kind: kind, lang: info.flatMap { PlayerControls.subtitleLang($0, self) },
+                                                   online: info is URLSubtitleInfo),
+              let json = Self.json(picked) else { return }
+        bridge?.callJS("window.dobbyNativeSubtitlePicked && window.dobbyNativeSubtitlePicked(\(json));")
+    }
 
     private static var deviceLanguage: String? { Locale.current.language.languageCode?.identifier }
 
@@ -461,8 +475,14 @@ final class PlaybackCoordinator: ObservableObject {
         var selectedLang: String?
         // A track the page flagged default (the offline sidecar the user picked, #228) stands.
         let pageFlagged = mode == .on && (req.subs?.contains { $0.isDefault == true } ?? false)
-        if !pageFlagged, let i = TrackPreference.pickSubtitle(pickable.map { $0.lang }, forced: pickable.map { $0.forced },
-                                                             priority: subPriority, mode: mode) {
+        forcedSubtitles = Set(pickable.filter { $0.forced }.map { $0.info.subtitleID })
+        // #1034: the show's own pick first, whatever the mode; a flagged sidecar is an online pick's own file.
+        let like = pageFlagged && req.subtitlePick?.online == true ? nil : TrackPreference.pickLike(
+            pickable.map { $0.lang }, kinds: pickable.map { TrackPreference.kind($0.info.name, forced: $0.forced) },
+            lang: req.subtitlePick?.lang, kind: req.subtitlePick?.kind)
+        let auto = pageFlagged ? nil : TrackPreference.pickSubtitle(pickable.map { $0.lang }, forced: pickable.map { $0.forced },
+                                                                    priority: subPriority, mode: mode)
+        if let i = like ?? auto {
             player.subtitleModel.selectedSubtitleInfo = pickable[i].info
             if i < pickable.count - attached.count { selectedLang = TrackPreference.normalize(pickable[i].lang) }
         }
@@ -951,8 +971,8 @@ extension PlaybackCoordinator: RemoteTarget {
             if let i = Int(id), tracks.indices.contains(i) { player.playerLayer?.player.select(track: tracks[i]) }
         case .subtitle:
             let infos = player.subtitleModel.subtitleInfos
-            if id == "off" { player.subtitleModel.selectedSubtitleInfo = nil }
-            else if let i = Int(id), infos.indices.contains(i) { player.subtitleModel.selectedSubtitleInfo = infos[i] }
+            if id == "off" { pickSubtitle(nil) }
+            else if let i = Int(id), infos.indices.contains(i) { pickSubtitle(infos[i]) }
         }
     }
 
