@@ -3003,6 +3003,7 @@ PROVIDED_BY_OTHER_BRIDGE = {
     "phoneLinkPairCode": "Linux shell: the phone link pair code.",
     "quit": "Linux shell: Settings > System > Quit Dobby.",
     "tvLayout": "Linux shell: TV layout chosen from the environment.",
+    "endsLaunchProgress": "Linux shell: it ends the Starting player overlay itself (#1000); absent here, the page's own timer does.",
     "diagnosticsState": "#488: assigned by BridgeInjection.diagnosticsShim (`d.diagnosticsState = ...`) "
                         "after the literal, on macOS only, so the literal parser never sees it. "
                         "14-settings.js diagnosticsBridge() reads it through a typeof guard (#996); "
