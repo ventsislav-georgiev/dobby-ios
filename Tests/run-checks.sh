@@ -3004,6 +3004,8 @@ PROVIDED_BY_OTHER_BRIDGE = {
     "quit": "Linux shell: Settings > System > Quit Dobby.",
     "tvLayout": "Linux shell: TV layout chosen from the environment.",
     "endsLaunchProgress": "Linux shell: it ends the Starting player overlay itself (#1000); absent here, the page's own timer does.",
+    "playDubPages": "Linux shell: plays a web page's player in a window of its own (#1028); a typeof guard, so no row here.",
+    "updateStatus": "Linux shell: the update's download progress (#1013); a typeof guard, so nothing is polled here.",
     "diagnosticsState": "#488: assigned by BridgeInjection.diagnosticsShim (`d.diagnosticsState = ...`) "
                         "after the literal, on macOS only, so the literal parser never sees it. "
                         "14-settings.js diagnosticsBridge() reads it through a typeof guard (#996); "
