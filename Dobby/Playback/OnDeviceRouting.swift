@@ -31,6 +31,11 @@ enum OnDeviceRouting {
     /// Android's 20 s slack for the first import and the hand-back.
     static let budgetSeconds = 40.0
     static let waitSeconds = 60.0
+    /// #1064: the same two for the search of the one source for Bulgarian audio; its wait covers the split too.
+    static let bgBudgetSeconds = 8.0
+    static let bgWaitSeconds = 12.0
+    static let bgSource = "bgaudio"
+    static let bgKeptSeconds = 86_400.0
     static let defaultCacheSize = 20
 
     /// One search result: its hash (what the cache split checks) and the stream object the page
@@ -58,7 +63,8 @@ enum OnDeviceRouting {
 
     /// Android's full-search query checks (400). Its key check (401) comes first and is the
     /// Python entry's, asked by the lane before this.
-    static func fullSearchPlan(_ query: [String: String]) -> FullSearchPlan {
+    /// `bulgarian` (#1064) names the one source to run and a cache file of its own.
+    static func fullSearchPlan(_ query: [String: String], bulgarian: Bool = false) -> FullSearchPlan {
         let imdbId = query["imdbId"] ?? "", type = query["type"] ?? "", title = query["title"] ?? ""
         if imdbId.isEmpty || type.isEmpty || title.isEmpty {
             return .answer(.error(400, "Missing imdbId, type or title parameter"))
@@ -69,9 +75,13 @@ enum OnDeviceRouting {
             if season.isEmpty || episode.isEmpty { return .answer(.error(400, "Missing season or episode for series")) }
             cacheKey += "-s" + season + "e" + episode
         }
-        let params = ["type": type, "imdb": imdbId, "title": title, "year": query["year"] ?? "",
+        var params = ["type": type, "imdb": imdbId, "title": title, "year": query["year"] ?? "",
                       "season": query["season"] ?? "", "episode": query["episode"] ?? "",
                       "episode_title": query["episodeTitle"] ?? "", "no_seasons": query["noSeasons"] ?? ""]
+        if bulgarian {
+            cacheKey += "-bg"
+            params["only"] = bgSource
+        }
         return .search(cacheKey: cacheKey, params: params, refresh: query["refresh"] == "1")
     }
 

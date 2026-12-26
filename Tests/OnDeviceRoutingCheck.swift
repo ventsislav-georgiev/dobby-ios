@@ -29,6 +29,13 @@ enum OnDeviceRoutingCheck {
               "the Pi script's argv names, absent as empty")
         guard case .search(_, _, false) = R.fullSearchPlan(full) else { return check(false, "a movie plan") }
 
+        // #1064: the search of the one source: the same checks, a key of its own, and `only`.
+        guard case let .search(bgKey, bgParams, _) = R.fullSearchPlan(full, bulgarian: true),
+              case let .search(fullKey, fullParams, _) = R.fullSearchPlan(full) else { return check(false, "a bg plan") }
+        check(fullKey == "tt1-movie" && bgKey == "tt1-movie-bg", "the two searches never share a cache file")
+        check(fullParams["only"] == nil && bgParams == fullParams.merging(["only": "bgaudio"]) { $1 }, "only goes with the one source")
+        check(R.fullSearchPlan([:], bulgarian: true) == R.fullSearchPlan([:]), "the same 400")
+
         // Rows are the Python entry's [hash, streamJson], passed through untouched.
         let big = R.Found(row: ["abc", "{\"id\":\"abc\",\"title\":\"Rel\\n👤 12\"}"])!
         let bare = R.Found(hash: "def", json: "{\"id\":\"def\"}")
