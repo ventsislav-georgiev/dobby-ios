@@ -876,10 +876,21 @@ final class PlaybackCoordinator: ObservableObject {
         dubWatch = DubPlayback()
         dubTimer = .scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.dubWatch.isStuck(at: self.remotePosition, paused: self.remotePaused) else { return }
+                guard let self else { return }
+                self.wakeLoadedPlayer()
+                guard self.dubWatch.isStuck(at: self.remotePosition, paused: self.remotePaused) else { return }
                 self.onFinish(error: URLError(.timedOut))
             }
         }
+    }
+
+    /// After a seek within what is loaded already, KSAVPlayer waits for a change of the loaded ranges before it plays again,
+    /// and with a full buffer none comes: it is told of one, and reads them anew.
+    private func wakeLoadedPlayer() {
+        guard let layer = player.playerLayer, layer.state == .buffering, let engine = (layer.player as? KSAVPlayer)?.player,
+              engine.rate == 0, let item = engine.currentItem, item.isPlaybackLikelyToKeepUp else { return }
+        item.willChangeValue(for: \.loadedTimeRanges)
+        item.didChangeValue(for: \.loadedTimeRanges)
     }
 
     // MARK: Internals

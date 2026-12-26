@@ -455,6 +455,7 @@ for text, why in [
     ("    func play(_ req: PlayNativePayload) {\n        watchDub(false)\n", "another play stops the watch"),
     ("    private func clear() {\n        watchDub(false)\n", "the end stops the watch"),
     ("        watchDub(req.dub == true)\n", "only a dub is watched"),
+    ("                self.wakeLoadedPlayer()\n                guard self.dubWatch.isStuck(", "a seek within the buffer goes on, before the watch gives up"),
 ]:
     if src.count(text) != 1:
         sys.stderr.write("FAIL: %s: expected exactly one %r (#1065)\n" % (why, text))
