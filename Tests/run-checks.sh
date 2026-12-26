@@ -2369,6 +2369,30 @@ if [ "$(uname -s)" = "Darwin" ]; then
   "$OUT614"
 fi
 
+# #1066: a dub's web player page (DubPages): the page's request, the blocked addresses, and a real WKWebView on a loopback
+# site: no bridge, no window, no other host, nothing on the home network. macOS only, like the other WebView checks.
+if [ "$(uname -s)" = "Darwin" ]; then
+  OUT1066="$(mktemp -d)/dub-pages-check"
+  xcrun swiftc -o "$OUT1066" -framework WebKit -framework AppKit Dobby/Web/DubPages.swift Tests/DubPagesWebViewCheck.swift
+  "$OUT1066"
+fi
+
+# Its wiring: a play of the native player closes it, it does not open beside one, and only the app page's main frame opens it.
+python3 -I - <<'DUBPAGESPY'
+import sys
+def fail(m):
+    print("FAIL: " + m); sys.exit(1)
+if "    func play(_ req: PlayNativePayload) {\n        watchDub(false)\n        dubPages.close()\n" not in open("Dobby/Playback/PlaybackCoordinator.swift").read():
+    fail("PlaybackCoordinator.play must close the dub's web player first: the two would play at once")
+bridge = open("Dobby/Web/WebBridge.swift").read()
+case = bridge[bridge.index('case "playDubPages":'):bridge.index('case "attachSubtitle":')]
+if "guard mainFrame, playback.activeRef == nil," not in case or "pauseAllMediaPlayback" not in case:
+    fail("playDubPages must be the main frame's, refused while the native player has a play, and stop the page's own sound")
+if "DubPagesView(model: playback.dubPages)" not in open("Dobby/ContentView.swift").read():
+    fail("ContentView must show DubPagesView")
+print("PASS: the dub's web player and the native player are never up together (#1066)")
+DUBPAGESPY
+
 # #151 wiring. Everything above runs the shell's pieces in isolation: the rewrite as a
 # pure function, the handler behind a WKWebView the CHECK configures. None of it observes
 # whether the app ever takes the offline branch — the exact "helper pinned, call site
@@ -3141,7 +3165,6 @@ PROVIDED_BY_OTHER_BRIDGE = {
     "quit": "Linux shell: Settings > System > Quit Dobby.",
     "tvLayout": "Linux shell: TV layout chosen from the environment.",
     "endsLaunchProgress": "Linux shell: it ends the Starting player overlay itself (#1000); absent here, the page's own timer does.",
-    "playDubPages": "Linux shell: plays a web page's player in a window of its own (#1028); a typeof guard, so no row here.",
     "updateStatus": "Linux shell: the update's download progress (#1013); a typeof guard, so nothing is polled here.",
     "diagnosticsState": "#488: assigned by BridgeInjection.diagnosticsShim (`d.diagnosticsState = ...`) "
                         "after the literal, on macOS only, so the literal parser never sees it. "

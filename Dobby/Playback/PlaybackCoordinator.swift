@@ -33,6 +33,9 @@ final class PlaybackCoordinator: ObservableObject {
     /// #541: the native remote player this phone shows while it controls another device (the sender).
     let remote = RemotePlayerModel()
 
+    /// #1066: a dub's web players. Any play of our own closes them.
+    let dubPages = DubPages()
+
     // KSOptions.isAutoPlay is a static (default true); plain options autoplay.
     // automaticWindowResize snaps the macOS window to the video's aspect ratio on
     // readyToPlay (shrinks it); we manage sizing / fullscreen ourselves.
@@ -216,6 +219,7 @@ final class PlaybackCoordinator: ObservableObject {
 
     func play(_ req: PlayNativePayload) {
         watchDub(false)
+        dubPages.close()
         discTask?.cancel()
         discTask = nil
         dropDisc()
