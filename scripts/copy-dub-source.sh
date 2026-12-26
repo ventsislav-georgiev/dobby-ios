@@ -25,6 +25,7 @@ import Foundation
 
 /// Stand-in: this build has no dobby checkout beside it (scripts/copy-dub-source.sh).
 struct DubAnswers: Sendable {
+    var hasPlayers: Bool { false }
     init?(conf: URL, copy: URL) { nil }
     func answer(_ path: String, _ query: (_ name: String) -> String?) async -> (status: Int, body: String) { (404, "{}") }
 }

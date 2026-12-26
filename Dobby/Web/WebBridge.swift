@@ -32,6 +32,9 @@ final class WebBridge: NSObject {
                 }
             }
         }
+        #if os(macOS)
+        playback.dubPages.onClose = { [weak webView] in webView?.window?.makeFirstResponder(webView) }
+        #endif
         // `deliver` is wired on the page's `commandsReady` (DOMContentLoaded), not here: a command
         // handed over while the page is still loading has nothing to run it and would vanish.
         // Every shell (re)load and a dead WebContent process take it away again until the new
@@ -178,6 +181,14 @@ extension WebBridge: WKScriptMessageHandler {
             }
             PlayerLanguage.set(req.uiLanguage)
             playback.play(req)
+        case "playDubPages":
+            // #1066: from the app page only, and never beside the native player. What the page itself plays stops.
+            guard mainFrame, playback.activeRef == nil, let request = (payload as? String).flatMap(DubPages.Request.init) else {
+                NSLog("%@", "Dobby: playDubPages refused")
+                return
+            }
+            webView?.pauseAllMediaPlayback(completionHandler: nil)
+            playback.dubPages.open(request)
         case "attachSubtitle":
             if let json = payload as? String { playback.attachSubtitle(json) }
         case "setSubtitleCatalog":

@@ -76,12 +76,16 @@ enum BridgeInjectionCheck {
     static func dubFlagFollowsTheLane() {
         for on in [false, true] {
             BridgeInjection.onDeviceDub = on
+            BridgeInjection.dubPages = on
             BridgeInjection.withdrawOnDeviceSearch(from: nil)
             let (ctx, _) = page("")
             check(ctx.evaluateScript("window.Dobby.onDeviceDub === \(on) && window.Dobby.onDeviceSearch === false")?.toBool() == true,
                   "#1065: window.Dobby.onDeviceDub must be \(on)")
+            check(ctx.evaluateScript("(typeof window.Dobby.playDubPages === 'function') === \(on)")?.toBool() == true,
+                  "#1066: window.Dobby.playDubPages must be there only with web players: \(on)")
         }
         BridgeInjection.onDeviceDub = false
+        BridgeInjection.dubPages = false
     }
 
     final class Thrown { var all: [String] = [] }

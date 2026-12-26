@@ -2369,6 +2369,14 @@ if [ "$(uname -s)" = "Darwin" ]; then
   "$OUT614"
 fi
 
+# #1066: a dub's web player page (DubPages): the page's request, the blocked addresses, and a real WKWebView on a loopback
+# site: no bridge, no window, no other host, nothing on the home network. macOS only, like the other WebView checks.
+if [ "$(uname -s)" = "Darwin" ]; then
+  OUT1066="$(mktemp -d)/dub-pages-check"
+  xcrun swiftc -o "$OUT1066" -framework WebKit -framework AppKit Dobby/Web/DubPages.swift Tests/DubPagesWebViewCheck.swift
+  "$OUT1066"
+fi
+
 # #151 wiring. Everything above runs the shell's pieces in isolation: the rewrite as a
 # pure function, the handler behind a WKWebView the CHECK configures. None of it observes
 # whether the app ever takes the offline branch — the exact "helper pinned, call site
@@ -3141,7 +3149,6 @@ PROVIDED_BY_OTHER_BRIDGE = {
     "quit": "Linux shell: Settings > System > Quit Dobby.",
     "tvLayout": "Linux shell: TV layout chosen from the environment.",
     "endsLaunchProgress": "Linux shell: it ends the Starting player overlay itself (#1000); absent here, the page's own timer does.",
-    "playDubPages": "Linux shell: plays a web page's player in a window of its own (#1028); a typeof guard, so no row here.",
     "updateStatus": "Linux shell: the update's download progress (#1013); a typeof guard, so nothing is polled here.",
     "diagnosticsState": "#488: assigned by BridgeInjection.diagnosticsShim (`d.diagnosticsState = ...`) "
                         "after the literal, on macOS only, so the literal parser never sees it. "

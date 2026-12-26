@@ -42,6 +42,7 @@ struct WebContainer {
         // back below if the interpreter will not start.
         BridgeInjection.onDeviceSearch = PythonRuntime.bundled
         BridgeInjection.onDeviceDub = OnDeviceLane.dub != nil
+        BridgeInjection.dubPages = OnDeviceLane.dub?.hasPlayers == true
         let ucc = WKUserContentController()
         ucc.add(coordinator, name: AppConfig.bridgeName)
         ucc.addUserScript(BridgeInjection.userScript())

@@ -35,6 +35,8 @@ struct ContentView: View {
                     .transition(.opacity)
             }
 
+            DubPagesView(model: playback.dubPages) // #1066
+
             #if os(iOS)
             // #541: the native remote player (this phone controls another device), over everything.
             RemotePlayerView(model: playback.remote)

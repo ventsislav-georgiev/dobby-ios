@@ -96,6 +96,9 @@ enum BridgeInjection {
     /// taken back with onDeviceSearch: that lane has no Python.
     static var onDeviceDub = false
 
+    /// #1066: that lane also knows web players, so the page gets `window.Dobby.playDubPages` (DubPages).
+    static var dubPages = false
+
     /// #486: what openExternal may open: an https link with a host, posted by the app page's main frame (a sub-frame
     /// reaches the message handler too). nil refuses it. No host list: this repo names no server.
     static func externalURL(_ payload: Any?, mainFrame: Bool) -> URL? {
@@ -158,6 +161,8 @@ enum BridgeInjection {
             onDeviceSearch: \(onDeviceSearch ? "true" : "false"),
             // #1065: and, with its settings in the bundle, dobby-api://streaming/dub.
             onDeviceDub: \(onDeviceDub ? "true" : "false"),
+            // #1066: a dub on web players only, { pages, referrer, hint }: DubPages. No such method without players to open.
+            playDubPages: \(dubPages ? "true" : "false") ? function (json) { post('playDubPages', String(json)); } : undefined,
             // Audio is routed to a car head unit. Pushed by the wrapper on every
             // route change (and once after 'ready'); read it, don't set it.
             isCarAudio: false,
