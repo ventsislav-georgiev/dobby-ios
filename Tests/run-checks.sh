@@ -2382,7 +2382,7 @@ python3 -I - <<'DUBPAGESPY'
 import sys
 def fail(m):
     print("FAIL: " + m); sys.exit(1)
-if "    func play(_ req: PlayNativePayload) {\n        dubPages.close()\n" not in open("Dobby/Playback/PlaybackCoordinator.swift").read():
+if "    func play(_ req: PlayNativePayload) {\n        watchDub(false)\n        dubPages.close()\n" not in open("Dobby/Playback/PlaybackCoordinator.swift").read():
     fail("PlaybackCoordinator.play must close the dub's web player first: the two would play at once")
 bridge = open("Dobby/Web/WebBridge.swift").read()
 case = bridge[bridge.index('case "playDubPages":'):bridge.index('case "attachSubtitle":')]

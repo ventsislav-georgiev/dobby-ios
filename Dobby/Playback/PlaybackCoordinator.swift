@@ -218,8 +218,8 @@ final class PlaybackCoordinator: ObservableObject {
     // MARK: Web → native
 
     func play(_ req: PlayNativePayload) {
-        dubPages.close()
         watchDub(false)
+        dubPages.close()
         discTask?.cancel()
         discTask = nil
         dropDisc()
