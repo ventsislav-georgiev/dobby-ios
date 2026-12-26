@@ -456,7 +456,6 @@ for text, why in [
     ("    func play(_ req: PlayNativePayload) {\n        watchDub(false)\n", "another play stops the watch"),
     ("    private func clear() {\n        watchDub(false)\n", "the end stops the watch"),
     ("        watchDub(req.dub == true)\n", "only a dub is watched"),
-    ("                self.wakeLoadedPlayer()\n                guard self.dubWatch.isStuck(", "a seek within the buffer goes on, before the watch gives up"),
 ]:
     if src.count(text) != 1:
         sys.stderr.write("FAIL: %s: expected exactly one %r (#1065)\n" % (why, text))
@@ -465,6 +464,19 @@ if "payload: \\(" in open("Dobby/Web/WebBridge.swift").read():
     sys.stderr.write("FAIL: a payload the bridge cannot read must not be logged (#1065)\n")
     sys.exit(1)
 print("PASS: the player follows the dub rules, and logs no address of one (#1065)")
+# #1073: every play, before any early return of the time report: KSPlayerLayer's 0.1 s timer runs while it is buffering too.
+for text, why in [
+    ("total: TimeInterval) {\n        wakeLoadedPlayer()\n", "a seek within a full buffer plays on, in every film"),
+    ("    private func wakeLoadedPlayer() {\n        guard let layer = player.playerLayer, layer.state == .buffering, "
+     "layer.player.playbackState == .playing,\n              let engine = (layer.player as? KSAVPlayer)?.player,\n"
+     "              engine.rate == 0, let item = engine.currentItem, item.isPlaybackLikelyToKeepUp else { return }\n"
+     "        item.willChangeValue(for: \\.loadedTimeRanges)\n        item.didChangeValue(for: \\.loadedTimeRanges)\n",
+     "only a player that should play and has the data: not a paused one, nor a seek that is loading"),
+]:
+    if src.count(text) != 1:
+        sys.stderr.write("FAIL: %s: expected exactly one %r (#1073)\n" % (why, text))
+        sys.exit(1)
+print("PASS: a seek within a full buffer plays on, in every film (#1073)")
 DUBWIRINGPY
 
 # #1065: the two build scripts on scratch folders: the four sources as one file, a stand-in the lane compiles with when
