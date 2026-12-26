@@ -35,6 +35,7 @@ enum OnDeviceRouting {
     static let bgBudgetSeconds = 8.0
     static let bgWaitSeconds = 12.0
     static let bgSource = "bgaudio"
+    static let bgKeptSeconds = 86_400.0
     static let defaultCacheSize = 20
 
     /// One search result: its hash (what the cache split checks) and the stream object the page

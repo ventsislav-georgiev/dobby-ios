@@ -71,10 +71,18 @@ enum OnDeviceLaneCheck {
         check(get("fullsearch", "tt1") == "{\"streams\":[{\"r\":\"full\"}],\"uncached\":[],\"cached\":true}", "the full rows from theirs")
         check(python.searches.count == 2, "both came from the cache")
 
+        // A folder of its own, and a day.
+        let own = OnDeviceLane.searchCache.appendingPathComponent("bg")
+        let kept = ((try? FileManager.default.contentsOfDirectory(at: own, includingPropertiesForKeys: nil)) ?? [])
+        check(kept.count == 1, "the bg rows are kept in their own folder")
+        try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-90_000)], ofItemAtPath: kept.first?.path ?? "")
+        python.answers = { _ in [["a", "{\"r\":\"new\"}"]] }
+        check(get("fullsearch/bg", "tt1") == "{\"streams\":[{\"r\":\"new\"}]}", "rows older than a day are asked again")
+
         // An empty answer is asked again.
         python.answers = { _ in [] }
         check(get("fullsearch/bg", "tt2") == empty && get("fullsearch/bg", "tt2") == empty, "nothing found is empty")
-        check(python.searches.count == 4, "an empty answer is not cached")
+        check(python.searches.count == 5, "an empty answer is not cached")
 
         // Late is empty.
         OnDeviceLane.bgWait = 0.2

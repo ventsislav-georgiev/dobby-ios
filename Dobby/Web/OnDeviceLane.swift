@@ -96,12 +96,17 @@ enum OnDeviceLane {
                                         : OnDeviceRouting.streamsJson(found, flags, fromCache: fromCache))
         }
         // Only the slow search is cached; the split is recomputed on every answer.
-        let cacheFile = searchCache.appendingPathComponent(OnDeviceRouting.cacheFileName(cacheKey))
-        if !refresh, let text = try? String(contentsOf: cacheFile, encoding: .utf8) {
+        // #1064: a folder of its own: these many small searches would push the slow full search's results out.
+        // They run for every title, so they can look again the next day without anybody asking.
+        let cacheFile = (bulgarian ? searchCache.appendingPathComponent("bg", isDirectory: true) : searchCache)
+            .appendingPathComponent(OnDeviceRouting.cacheFileName(cacheKey))
+        let written = (try? FileManager.default.attributesOfItem(atPath: cacheFile.path))?[.modificationDate] as? Date
+        let isOld = bulgarian && !(0..<OnDeviceRouting.bgKeptSeconds).contains(Date().timeIntervalSince(written ?? .distantPast))
+        if !refresh, !isOld, let text = try? String(contentsOf: cacheFile, encoding: .utf8) {
             let hit = OnDeviceRouting.parseTsv(text)
             if !hit.isEmpty {
                 // LRU by mtime: a hit is touched so the trim keeps it.
-                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: cacheFile.path)
+                if !bulgarian { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: cacheFile.path) }
                 return body(hit, fromCache: true)
             }
         }
@@ -136,11 +141,12 @@ enum OnDeviceLane {
     private static func writeCache(_ file: URL, _ found: [OnDeviceRouting.Found], limit: Int) {
         guard limit > 0 else { return }
         let fm = FileManager.default
-        try? fm.createDirectory(at: searchCache, withIntermediateDirectories: true)
+        let folder = file.deletingLastPathComponent()
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
         guard (try? OnDeviceRouting.tsv(found).write(to: file, atomically: true, encoding: .utf8)) != nil else {
             log.error("lane cache write failed"); return
         }
-        let files = (try? fm.contentsOfDirectory(at: searchCache, includingPropertiesForKeys: [.contentModificationDateKey]))?
+        let files = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]))?
             .filter { $0.pathExtension == "tsv" } ?? []
         guard files.count > limit else { return }
         func mtime(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
