@@ -63,6 +63,16 @@ enum TrackPreference {
         return forced || isForcedLabel(name) ? "forced" : "normal"
     }
 
+    /// #1052: whether an audio track is Bulgarian: by its language, else by its label ("Bulgarian", "BG Audio", "БГ аудио";
+    /// not one that speaks of subtitles), else, for an only track with neither, by the source's own name (`named`, read
+    /// by the page). The Android player's BulgarianAudio.
+    static func isBulgarianAudio(language: String?, label: String?, audioTracks: Int, named: Bool) -> Bool {
+        if let code = LanguageCodes.normalize(language) { return code == "bg" }
+        guard let label, !label.trimmingCharacters(in: .whitespaces).isEmpty else { return audioTracks == 1 && named }
+        func has(_ pattern: String) -> Bool { label.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        return has(#"(?<!\p{L})(?:bulgarian|bulg?|bgaudio|bg|бг|българск\p{L}*)(?!\p{L})"#) && !has(#"(?<!\p{L})sub|суб"#)
+    }
+
     /// A forced marking in a track's title or label ("English (Forced)", "eng.forced").
     static func isForcedLabel(_ name: String?) -> Bool {
         name?.range(of: #"(?<![a-z])forced(?![a-z])"#, options: [.regularExpression, .caseInsensitive]) != nil

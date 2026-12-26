@@ -37,6 +37,20 @@ enum TrackPreferenceCheck {
               && TrackPreference.kind("English [CC]", forced: false) == "sdh" && TrackPreference.kind("Accents", forced: false) == "normal"
               && TrackPreference.kind("English (Forced)", forced: false) == "forced" && TrackPreference.kind("English", forced: true) == "forced",
               "a track's kind in the page's words")
+        // #1052: Bulgarian audio, the cases of the Android player's BulgarianAudioTest: the language, then the label, then the source's name.
+        func bg(_ language: String?, _ label: String?, _ tracks: Int, _ named: Bool) -> Bool {
+            TrackPreference.isBulgarianAudio(language: language, label: label, audioTracks: tracks, named: named)
+        }
+        for lang in ["bg", "bul", "bg-BG"] { check(bg(lang, "English", 2, false), "\(lang) is Bulgarian (#1052)") }
+        check(!bg("en", "Bulgarian", 1, true), "a code beats the label and the name (#1052)")
+        for label in ["Bulgarian", "BG Audio", "BGAUDIO 5.1", "Dub (bul)", "БГ аудио", "бг", "Български", "БЪЛГАРСКИ дублаж"] {
+            check(bg("und", label, 2, false) && bg(nil, label, 1, false), "\(label) is Bulgarian (#1052)")
+        }
+        for label in ["English", "BG Subs", "БГ субтитри", "bgm", "абг", "Track 1"] {
+            check(!bg("und", label, 1, true), "\(label) is not Bulgarian (#1052)")
+        }
+        check(bg("und", nil, 1, true), "an only track with nothing: the source's name (#1052)")
+        check(!bg(nil, " ", 1, false) && !bg(nil, nil, 2, true), "no name, or several tracks: only the track's own words (#1052)")
         print("TrackPreferenceCheck: all checks passed")
     }
 }

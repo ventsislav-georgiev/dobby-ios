@@ -83,6 +83,9 @@ enum SubtitleModeCheck {
         check(told(show.replacingOccurrences(of: "true", with: "false"), nil, nil) == nil, "picked: never for a trailer")
         check(told(show + #","videoId":"v""#, nil, nil) == nil && told(show + #","playbackKind":"smarttube""#, nil, nil) == nil,
               "picked: never for YouTube")
+        // #1052: the page's question about Bulgarian audio; an older page sends none.
+        check(PlayNativePayload.decode(#"{"ref":"r","bgAudioQuiet":"named"}"#)?.bgAudioQuiet == "named", "decode: bgAudioQuiet")
+        check(PlayNativePayload.decode(#"{"ref":"r"}"#).map { $0.bgAudioQuiet == nil } == true, "decode: no bgAudioQuiet")
         print("SubtitleModeCheck: all checks passed")
     }
 }

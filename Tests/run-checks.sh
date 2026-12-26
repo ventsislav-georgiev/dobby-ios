@@ -444,22 +444,50 @@ def fail(msg):
     sys.stderr.write("FAIL: %s (#586)\n" % msg)
     sys.exit(1)
 pins = [
-    ("        let mode = SubtitleMode(req.subtitleMode)\n", "applyPreferredTracks reads the payload's mode"),
+    ("        subtitleMode = SubtitleMode(req.subtitleMode)\n", "every open reads the payload's mode"),
+    ("        let mode = subtitleMode\n", "applyPreferredTracks uses the play's mode"),
     ("        let pageFlagged = mode == .on && (req.subs?.contains { $0.isDefault == true } ?? false)\n",
      "the page default flag stands only in on mode"),
-    ("        options.autoSelectEmbedSubtitle = SubtitleMode(req.subtitleMode) == .on\n",
+    ("        options.autoSelectEmbedSubtitle = subtitleMode == .on\n",
      "KSPlayer's own embedded fallback runs only in on mode, set on every open"),
-    ("        if let selected, SubtitleMode(request?.subtitleMode) == .on { player.subtitleModel.selectedSubtitleInfo = selected }\n",
+    ("        if let selected, subtitleMode == .on { player.subtitleModel.selectedSubtitleInfo = selected }\n",
      "applyInitialSubtitles selects the flagged track only in on mode"),
 ]
 for line, what in pins:
     if src.count(line) != 1:
         fail(what + ": expected exactly one %r" % line.strip())
 if src.count("TrackPreference.pickSubtitle(") != 1 or "priority: subPriority, mode: mode)" not in src \
-        or "TrackPreference.pick(pickable" in src or src.count("autoSelectEmbedSubtitle") != 1:
-    fail("the subtitle auto-pick must go through pickSubtitle with the payload's mode, once, and nothing else may set autoSelectEmbedSubtitle")
+        or "TrackPreference.pick(pickable" in src or src.count("autoSelectEmbedSubtitle") != 2:
+    fail("the subtitle auto-pick must go through pickSubtitle with the payload's mode, once, and only the open and startAudio (#1052) may set autoSelectEmbedSubtitle")
 print("PASS: the subtitle auto-pick, the page default flag and KSPlayer's embedded fallback are gated on subtitleMode (#586)")
 SUBTITLEMODEWIRINGPY
+
+# #1052: no subtitle by itself over Bulgarian audio, when the page asks: decided once, from the audio that starts,
+# before any subtitle is picked; then the play's mode is off in every place that starts one, and the page is told.
+python3 - <<'BGAUDIOWIRINGPY'
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")
+for text, why in [
+    ("            if resumeSeconds == nil { startAudio() }\n            if resumeSeconds == nil { applyInitialSubtitles() }\n"
+     "            if resumeSeconds == nil { applyPreferredTracks() }\n", "the audio is settled before any subtitle, on the first open only"),
+    ("            on = audio[i]\n            if !audio[i].isEnabled { p.select(track: audio[i]) }\n", "the audio that starts is the preferred one"),
+    ("        guard let ask = req.bgAudioQuiet else { return }\n", "an older page changes nothing"),
+    ("audioTracks: audio.count, named: ask == \"named\")\n        bgAudio = quiet\n        guard quiet else { return }\n"
+     "        subtitleMode = .off\n        options.autoSelectEmbedSubtitle = false\n", "Bulgarian audio plays as with subtitles Off"),
+    ("                item.select(nil, in: group)\n", "AVPlayer's own caption pick is taken back"),
+    ("        subtitleMode = SubtitleMode(req.subtitleMode)\n        bgAudio = nil\n", "the next play decides again"),
+    ("        if let bgAudio { report[\"bgAudio\"] = bgAudio }\n", "the page is told in the subtitle tracks report"),
+]:
+    if src.count(text) != 1:
+        sys.stderr.write("FAIL: %s: expected exactly one %r (#1052)\n" % (why, text))
+        sys.exit(1)
+if src.count("startAudio()") != 2 or src.count("subtitleMode = .off") != 1:
+    sys.stderr.write("FAIL: the starting audio is judged in one place, once per play (#1052)\n")
+    sys.exit(1)
+print("PASS: Bulgarian audio starts without a subtitle when the page asks, and the page is told (#1052)")
+BGAUDIOWIRINGPY
 
 # #1034: a show keeps its subtitles and stretching: the pure rules (TrackPreferenceCheck, SubtitleModeCheck,
 # AspectModelCheck) only hold if the player calls them. A hand pick, and nothing else, goes through pickSubtitle.
@@ -814,7 +842,7 @@ if keys.count('        case isDefault = "default"') != 1 or len([l for l in keys
 coordinator = swift_lines("Dobby/Playback/PlaybackCoordinator.swift")
 apply = block(coordinator, "    private func applyInitialSubtitles() {", "applyInitialSubtitles")
 if apply.count("            if t.isDefault == true { selected = info }") != 1 \
-        or apply.count("        if let selected, SubtitleMode(request?.subtitleMode) == .on { player.subtitleModel.selectedSubtitleInfo = selected }") != 1:
+        or apply.count("        if let selected, subtitleMode == .on { player.subtitleModel.selectedSubtitleInfo = selected }") != 1:
     fail("applyInitialSubtitles no longer selects the track the page flagged default")
 # The body alone is a guard on a function nobody calls: pin its one live call, on first open.
 call = "            if resumeSeconds == nil { applyInitialSubtitles() }"
@@ -829,7 +857,7 @@ if sum(l.count("{") - l.count("}") for l in before) != 0 \
     fail("applyInitialSubtitles() sits in a nested scope or #if of the first-open readyToPlay branch, not at its top level")
 if ready.count("            resumeSeconds = nil") != 1 or ready.index(call) > ready.index("            resumeSeconds = nil"):
     fail("resumeSeconds is cleared before the first-open check, so a quality switch re-adds every track")
-if apply[-2:] != ["        }", "        if let selected, SubtitleMode(request?.subtitleMode) == .on { player.subtitleModel.selectedSubtitleInfo = selected }"]:
+if apply[-2:] != ["        }", "        if let selected, subtitleMode == .on { player.subtitleModel.selectedSubtitleInfo = selected }"]:
     fail("applyInitialSubtitles must hand the flagged track over right after its loop")
 print('PASS: SubtitleTrack.CodingKeys maps isDefault to the page\'s "default" key and '
       "applyInitialSubtitles, called once on first open, selects the flagged track (#228)")

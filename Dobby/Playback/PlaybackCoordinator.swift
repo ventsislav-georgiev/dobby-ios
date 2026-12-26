@@ -342,7 +342,9 @@ final class PlaybackCoordinator: ObservableObject {
         options.audioPriority = TrackPreference.priority(req.preferredAudioLang, deviceLanguage: Self.deviceLanguage)
         // #586: KSPlayer's own fallback (the first enabled embedded track, a second after
         // readyToPlay) is an auto-pick too, so it runs only in on mode. Set per open: one shared object.
-        options.autoSelectEmbedSubtitle = SubtitleMode(req.subtitleMode) == .on
+        subtitleMode = SubtitleMode(req.subtitleMode)
+        bgAudio = nil
+        options.autoSelectEmbedSubtitle = subtitleMode == .on
         // KSPlayerLayer instantiates KSOptions.firstPlayerType and only falls
         // back to the second on failure. The synthesized MPD is FFmpeg-only,
         // so the default (KSAVPlayer) burns an async AVFoundation failure on
@@ -424,8 +426,13 @@ final class PlaybackCoordinator: ObservableObject {
             attached.append((info, t.lang))
             if t.isDefault == true { selected = info }
         }
-        if let selected, SubtitleMode(request?.subtitleMode) == .on { player.subtitleModel.selectedSubtitleInfo = selected }
+        if let selected, subtitleMode == .on { player.subtitleModel.selectedSubtitleInfo = selected }
     }
+
+    /// The play's subtitle mode: the payload's, or off once startAudio knows its audio is Bulgarian (#1052).
+    private var subtitleMode = SubtitleMode.on
+    /// #1052: whether the audio that started is Bulgarian, for the page; nil when it did not ask (bgAudioQuiet).
+    private var bgAudio: Bool?
 
     /// The payload's subtitle tracks as attached on first open, with their languages.
     private var attached: [(info: URLSubtitleInfo, lang: String?)] = []
@@ -446,21 +453,43 @@ final class PlaybackCoordinator: ObservableObject {
     private static var deviceLanguage: String? { Locale.current.language.languageCode?.identifier }
 
     /// E8 (#473), first open only. Start on the preferred audio language (MEPlayer already
-    /// opened on it through PreferredTrackOptions.wantedAudio; this covers the AVPlayer lane)
-    /// and on the first track in the preferred subtitle languages, embedded before attached
-    /// (Android selectDefaultSubtitleIfNeeded: a preferred-language track beats DEFAULT flags,
-    /// and an online catalog entry is never downloaded just to have one). Then report the
+    /// opened on it through PreferredTrackOptions.wantedAudio; this covers the AVPlayer lane).
+    /// #1052: then, before any subtitle is picked and once per play, Bulgarian audio plays as with subtitles
+    /// Off when the page asked. A hand pick still works, and a later audio change changes nothing.
+    private func startAudio() {
+        guard let req = request, let p = player.playerLayer?.player else { return }
+        let audio = p.tracks(mediaType: .audio)
+        var on = audio.first { $0.isEnabled } ?? audio.first
+        if let i = TrackPreference.pick(audio.map(\.languageCode), priority: options.audioPriority) {
+            on = audio[i]
+            if !audio[i].isEnabled { p.select(track: audio[i]) }
+        }
+        guard let ask = req.bgAudioQuiet else { return }
+        // KSPlayer names an untitled track by its language or codec: that is no label.
+        let label = on.flatMap { $0.name == $0.languageCode || $0.name == ($0 as? FFmpegAssetTrack)?.codecName ? nil : $0.name }
+        let quiet = on != nil && TrackPreference.isBulgarianAudio(language: on?.languageCode, label: label,
+                                                                  audioTracks: audio.count, named: ask == "named")
+        bgAudio = quiet
+        guard quiet else { return }
+        subtitleMode = .off
+        options.autoSelectEmbedSubtitle = false
+        // AVPlayer shows a track of its own by the system's caption settings, whatever the mode.
+        if let item = (p as? KSAVPlayer)?.player.currentItem {
+            Task {
+                guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
+                item.select(nil, in: group)
+            }
+        }
+    }
+
+    /// E8 (#473), first open only, after startAudio. Start on the first track in the preferred subtitle
+    /// languages, embedded before attached (Android selectDefaultSubtitleIfNeeded: a preferred-language track
+    /// beats DEFAULT flags, and an online catalog entry is never downloaded just to have one). Then report the
     /// embedded subtitle languages to window.dobbyNativeSubtitleTracks (Android
     /// emitEmbeddedSubtitleTracks), so the page only auto-attaches an online subtitle when
     /// embedded lacks the preferred language.
     private func applyPreferredTracks() {
         guard let req = request, let p = player.playerLayer?.player else { return }
-        let audio = p.tracks(mediaType: .audio)
-        if let i = TrackPreference.pick(audio.map(\.languageCode), priority: options.audioPriority),
-           !audio[i].isEnabled {
-            p.select(track: audio[i])
-        }
-
         let embedded = p.tracks(mediaType: .subtitle)
         // AVPlayer's legible tracks are not SubtitleInfo; they are reported, never picked here.
         // #586 forced marking: KSPlayer keeps an image track enabled at open only when its stream is
@@ -470,7 +499,7 @@ final class PlaybackCoordinator: ObservableObject {
                 (t as? any SubtitleInfo).map { ($0, t.languageCode, (t.isImageSubtitle && t.isEnabled) || TrackPreference.isForcedLabel(t.name)) }
             }
             + attached.map { ($0.info, $0.lang, TrackPreference.isForcedLabel($0.info.name)) }
-        let mode = SubtitleMode(req.subtitleMode)
+        let mode = subtitleMode
         let subPriority = TrackPreference.priority(req.preferredSubtitleLang, deviceLanguage: Self.deviceLanguage)
         var selectedLang: String?
         // A track the page flagged default (the offline sidecar the user picked, #228) stands.
@@ -494,9 +523,10 @@ final class PlaybackCoordinator: ObservableObject {
         }
         var report: [String: Any] = ["ref": req.ref, "langs": langs]
         if let selectedLang { report["selectedLang"] = selectedLang }
+        if let bgAudio { report["bgAudio"] = bgAudio } // #1052: before the page picks an online one
         guard let json = Self.json(report) else { return }
         bridge?.callJS("window.dobbyNativeSubtitleTracks && window.dobbyNativeSubtitleTracks(\(json));")
-        mark("subtitle tracks mode=\(mode.rawValue) langs=\(langs) selected=\(selectedLang ?? "-") audio=\(audio.first { $0.isEnabled }?.languageCode ?? "-")")
+        mark("subtitle tracks mode=\(mode.rawValue) langs=\(langs) selected=\(selectedLang ?? "-") bgAudio=\(bgAudio.map(String.init) ?? "-") audio=\(p.tracks(mediaType: .audio).first { $0.isEnabled }?.languageCode ?? "-")")
     }
 
     private static func json(_ object: [String: Any]) -> String? {
@@ -652,6 +682,7 @@ final class PlaybackCoordinator: ObservableObject {
             if start > 1, !(request?.isAdaptivePair ?? false) { player.seek(time: start) }
             // Only on first open — a quality switch keeps the subtitleModel
             // (it lives on the coordinator), re-adding would duplicate tracks.
+            if resumeSeconds == nil { startAudio() } // #1052: before any subtitle
             if resumeSeconds == nil { applyInitialSubtitles() }
             if resumeSeconds == nil { applyPreferredTracks() }
             resumeSeconds = nil
