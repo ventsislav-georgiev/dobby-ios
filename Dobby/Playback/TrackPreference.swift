@@ -73,9 +73,10 @@ enum TrackPreference {
     }
 
     /// #1070: whether a file has no Bulgarian audio for certain: every audio track names its language, and none is
-    /// Bulgarian by it or by its name. The Android player's BulgarianAudio.none.
+    /// Bulgarian by it or by its name. English alone tells nothing: a Matroska track without a
+    /// language counts as English. The Android player's BulgarianAudio.none.
     static func noBulgarianAudio(_ tracks: [(language: String?, label: String?)]) -> Bool {
-        !tracks.isEmpty && tracks.allSatisfy { track in
+        tracks.contains { LanguageCodes.normalize($0.language) != "en" } && tracks.allSatisfy { track in
             guard let code = LanguageCodes.normalize(track.language), !["bg", "mul", "zxx", "mis"].contains(code),
                   code.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil else { return false }
             return !namesBulgarian(track.label ?? "")
