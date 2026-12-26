@@ -425,10 +425,79 @@ for PURE in SubtitleOrdering SubsDelayModel AspectModel AudioTrackLabel StyleShe
   "$OUTP"
 done
 
-# #1064: the lane itself, with a stand-in for Python and a scratch home for its cache.
+# #1064, #1065: the lane itself, with stand-ins for Python and the dub lookup, its settings (dub.conf) beside the program,
+# and a scratch home for its cache.
 OUTL="$(mktemp -d)"
+printf 502 > "$OUTL/dub.conf"
 xcrun swiftc -o "$OUTL/lane-check" Dobby/Playback/OnDeviceRouting.swift Dobby/Web/OnDeviceLane.swift Tests/OnDeviceLaneCheck.swift
 CFFIXED_USER_HOME="$OUTL" "$OUTL/lane-check"
+
+# #1065: a dub play: its rules, then their call sites in the coordinator.
+xcrun swiftc -o "$OUTL/dub-check" Dobby/Playback/DubPlayback.swift Dobby/Playback/PlayNativePayload.swift \
+  Dobby/Playback/SkipSegments.swift Tests/DubPlaybackCheck.swift
+"$OUTL/dub-check"
+python3 - <<'DUBWIRINGPY'
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")
+for text, why in [
+    ("url=\\(req.dub == true ? \"<dub>\" : ", "the play line has no address"),
+    ("        options.referer = req.dub == true ? nil : ", "no referer goes along"),
+    ("        options.userAgent = req.dub == true ? \"KSPlayer\" : ", "the player goes by its own name"),
+    ("        KSOptions.logger = AddressFreeLog(KSOptions.logger)\n", "the player's own log is filtered"),
+    ("        if req.dub == true { AddressFreeLog.hides = true }\n", "from the first dub on"),
+    ("message: Self.hides ? DubPlayback.safeLog(message.description) : message", "by the checked rule"),
+    ("        if req.dub == true { captionsOff(p) }", "no caption track of the stream by itself"),
+    ("        let current = dub ? remotePosition : current\n", "the player's own clock, not the length reported at the end"),
+    ("        if dub { options.startPlayTime = current }\n", "the second engine goes on at the same place"),
+    ("            if failed {\n                emit(\"dobbyNativePlaybackEnded\", completed: false, extra: [\"errorCode\": DubPlayback.errorCode])\n"
+     "                clear()\n                return\n", "a failed end is told to the page, once"),
+    ("    func play(_ req: PlayNativePayload) {\n        watchDub(false)\n", "another play stops the watch"),
+    ("    private func clear() {\n        watchDub(false)\n", "the end stops the watch"),
+    ("        watchDub(req.dub == true)\n", "only a dub is watched"),
+    ("                self.wakeLoadedPlayer()\n                guard self.dubWatch.isStuck(", "a seek within the buffer goes on, before the watch gives up"),
+]:
+    if src.count(text) != 1:
+        sys.stderr.write("FAIL: %s: expected exactly one %r (#1065)\n" % (why, text))
+        sys.exit(1)
+if "payload: \\(" in open("Dobby/Web/WebBridge.swift").read():
+    sys.stderr.write("FAIL: a payload the bridge cannot read must not be logged (#1065)\n")
+    sys.exit(1)
+print("PASS: the player follows the dub rules, and logs no address of one (#1065)")
+DUBWIRINGPY
+
+# #1065: the two build scripts on scratch folders: the four sources as one file, a stand-in the lane compiles with when
+# there is no checkout, no rewrite without a change; the settings from the environment, then the local file, then none
+# (and no old ones left), with no value printed.
+SCR="$PWD/scripts" W="$(mktemp -d)"
+mkdir -p "$W/app" "$W/src"
+dubfail() { echo "FAIL: $1 (#1065)"; exit 1; }
+env -u DUB_SOURCE_DIR SRCROOT="$W/app" bash "$SCR/copy-dub-source.sh" > "$W/log" 2>&1 || dubfail "copy-dub-source.sh must not fail without a checkout"
+grep -q "^warning: copy-dub-source" "$W/log" || dubfail "a build without a checkout must say so"
+sed "/^struct DubAnswers/,/^}/d" Tests/OnDeviceLaneCheck.swift > "$W/LaneCheck.swift"
+sed "/#1065: the dub paths/,/#1065: no search was started/d" "$W/LaneCheck.swift" > "$W/Lane.swift"
+xcrun swiftc -typecheck Dobby/Playback/OnDeviceRouting.swift Dobby/Web/OnDeviceLane.swift "$W/app/Generated/DubAnswers.swift" "$W/Lane.swift" \
+  || dubfail "the lane must compile with the stand-in"
+for f in HTTPHop DubLane DubFilms DubAnswers; do echo "// $f" > "$W/src/$f.swift"; done
+SRCROOT="$W/app" DUB_SOURCE_DIR="$W/src" bash "$SCR/copy-dub-source.sh" > /dev/null
+[ "$(grep -c "^// " "$W/app/Generated/DubAnswers.swift")" = 4 ] || dubfail "the four sources must be in the one file"
+touch -t 200001010000 "$W/app/Generated/DubAnswers.swift"
+SRCROOT="$W/app" DUB_SOURCE_DIR="$W/src" bash "$SCR/copy-dub-source.sh" > /dev/null
+[ "$(date -r "$W/app/Generated/DubAnswers.swift" +%Y)" = 2000 ] || dubfail "an unchanged file must not be written again"
+conf() { SRCROOT="$W/app" TARGET_BUILD_DIR="$W/out" UNLOCALIZED_RESOURCES_FOLDER_PATH=res bash "$SCR/copy-dub-conf.sh" >> "$W/log" 2>&1; }
+mkdir -p "$W/dobby/linux"; echo "token=invented-local" > "$W/dobby/linux/dub-apple.local.conf"
+DOBBY_DUB_CONF="$(printf "url=a=b c\ntoken=invented-env")" conf
+[ "$(cat "$W/out/res/dub.conf")" = "$(printf "url=a=b c\ntoken=invented-env")" ] || dubfail "the environment's settings must be written as they are"
+DOBBY_DUB_CONF="" conf
+[ "$(cat "$W/out/res/dub.conf")" = "token=invented-local" ] || dubfail "without them the local file is taken"
+rm "$W/dobby/linux/dub-apple.local.conf"
+DOBBY_DUB_CONF="" conf
+[ ! -e "$W/out/res/dub.conf" ] || dubfail "a build without settings must not keep old ones"
+! grep -q "invented" "$W/log" || dubfail "a build script printed a value"
+[ "$(grep -c "DOBBY_DUB_CONF" .github/workflows/testflight.yml)" = 1 ] && sed -n "/name: Archive/,/run: |/p" .github/workflows/testflight.yml \
+  | grep -q "DOBBY_DUB_CONF: \${{ secrets.DOBBY_DUB_CONF }}" || dubfail "the secret goes to the Archive step only"
+echo "PASS: the dub lookup and its settings are built in when they are there, and no value is printed (#1065)"
 
 # #586: the subtitle mode: the payload field read with its default (missing or unknown is on) and
 # the auto-pick it gates (TrackPreference.pickSubtitle), off picks nothing, forced only a forced track.

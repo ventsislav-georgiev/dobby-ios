@@ -172,7 +172,8 @@ extension WebBridge: WKScriptMessageHandler {
         case "playNative":
             guard let json = payload as? String,
                   let req = PlayNativePayload.decode(json) else {
-                NSLog("%@", "Dobby: playNative bad payload: \(String(describing: payload))")
+                // #1065: never the payload: a stream address can carry a token.
+                NSLog("%@", "Dobby: playNative bad payload (\((payload as? String)?.utf8.count ?? 0) bytes)")
                 return
             }
             PlayerLanguage.set(req.uiLanguage)
