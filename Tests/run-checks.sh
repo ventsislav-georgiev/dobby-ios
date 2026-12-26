@@ -472,7 +472,7 @@ DUBWIRINGPY
 SCR="$PWD/scripts" W="$(mktemp -d)"
 mkdir -p "$W/app" "$W/src"
 dubfail() { echo "FAIL: $1 (#1065)"; exit 1; }
-(cd "$W/app" && SRCROOT="$W/app" bash "$SCR/copy-dub-source.sh") > "$W/log" 2>&1 || dubfail "copy-dub-source.sh must not fail without a checkout"
+env -u DUB_SOURCE_DIR SRCROOT="$W/app" bash "$SCR/copy-dub-source.sh" > "$W/log" 2>&1 || dubfail "copy-dub-source.sh must not fail without a checkout"
 grep -q "^warning: copy-dub-source" "$W/log" || dubfail "a build without a checkout must say so"
 sed "/^struct DubAnswers/,/^}/d" Tests/OnDeviceLaneCheck.swift > "$W/LaneCheck.swift"
 sed "/#1065: the dub paths/,/#1065: no search was started/d" "$W/LaneCheck.swift" > "$W/Lane.swift"
