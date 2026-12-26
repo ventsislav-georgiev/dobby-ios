@@ -27,6 +27,21 @@ final class PythonRuntime {
     }
 }
 
+/// #1065: a stand-in for Generated/DubAnswers.swift. Its settings file holds the answer's status.
+struct DubAnswers {
+    static var copy: URL?
+    let status: Int
+    init?(conf: URL, copy: URL) {
+        guard let text = try? String(contentsOf: conf, encoding: .utf8), let status = Int(text) else { return nil }
+        self.status = status
+        Self.copy = copy
+    }
+    func answer(_ path: String, _ query: (_ name: String) -> String?) async -> (status: Int, body: String) {
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        return (status, "\(path) \(query("title") ?? "-") \(query("season") ?? "-")")
+    }
+}
+
 @main
 enum OnDeviceLaneCheck {
     static func check(_ condition: Bool, _ what: String) {
@@ -83,6 +98,21 @@ enum OnDeviceLaneCheck {
         python.answers = { _ in [] }
         check(get("fullsearch/bg", "tt2") == empty && get("fullsearch/bg", "tt2") == empty, "nothing found is empty")
         check(python.searches.count == 5, "an empty answer is not cached")
+
+        // #1065: the dub paths, without a call into Python; dub.conf lies beside this program, as it does in a bundle.
+        let asks = python.searches.count
+        for (path, asked) in [("dub", "dub The Paper Fox & 2 3"), ("dub/resolve", "dub/resolve The Paper Fox & 2 3"), ("dub/films", "dub/films The Paper Fox & 2 3")] {
+            let url = URL(string: "dobby-api://streaming/\(path)?title=The+Paper%20Fox%20%26+2&season=3")!
+            let got = OnDeviceLane.answer(url, "GET", nil)
+            check(got.status == 502 && got.cacheControl == "no-store" && got.contentType.hasPrefix("application/json")
+                  && String(decoding: got.body, as: UTF8.self) == asked, "#1065: \(path) is the lookup's own answer: \(got)")
+        }
+        let list = DubAnswers.copy?.deletingLastPathComponent().path ?? ""
+        check(list == OnDeviceLane.searchCache.deletingLastPathComponent().path && FileManager.default.fileExists(atPath: list),
+              "#1065: the list's copy is in the lane's own folder, which is there")
+        OnDeviceLane.dub = nil
+        check(OnDeviceLane.answer(URL(string: "dobby-api://streaming/dub/films")!, "GET", nil).status == 404, "#1065: no settings, no lane")
+        check(python.searches.count == asks, "#1065: no search was started")
 
         // Late is empty.
         OnDeviceLane.bgWait = 0.2
