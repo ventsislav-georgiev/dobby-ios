@@ -43,6 +43,7 @@ final class PlaybackCoordinator: ObservableObject {
         // on preferredForwardBufferDuration (3s) of buffered video. The buffer
         // still fills in the background; this only unblocks the first frame.
         o.isSecondOpen = true
+        KSOptions.logger = AddressFreeLog(KSOptions.logger)
         return o
     }()
 
@@ -85,6 +86,10 @@ final class PlaybackCoordinator: ObservableObject {
         mark("foreground: video resumed, resync seek to \(t)s seekable=\(layer.player.seekable)")
     }
     #endif
+
+    /// #1065: runs during a dub play only (watchDub).
+    private var dubTimer: Timer?
+    private var dubWatch = DubPlayback()
 
     private var didSeekToStart = false
     private var lastPositionMs = 0
@@ -210,6 +215,7 @@ final class PlaybackCoordinator: ObservableObject {
     // MARK: Web → native
 
     func play(_ req: PlayNativePayload) {
+        watchDub(false)
         discTask?.cancel()
         discTask = nil
         dropDisc()
@@ -334,8 +340,10 @@ final class PlaybackCoordinator: ObservableObject {
         RenderProbe.beforeOpen()   // #537: selftest-only experiment switches, inert otherwise
         #endif
         // FFmpeg/HTTP layer headers for direct googlevideo / origin streams.
-        options.userAgent = AppConfig.streamUserAgent
-        options.referer = AppConfig.serverURL?.absoluteString
+        // #1065: a dub's host gets the player's own name, never a browser's.
+        options.userAgent = req.dub == true ? "KSPlayer" : AppConfig.streamUserAgent
+        options.referer = req.dub == true ? nil : AppConfig.serverURL?.absoluteString
+        if req.dub == true { AddressFreeLog.hides = true }
         // Resume: native demuxer seek for the FFmpeg/ME path (MKV etc). AVPlayer (HLS/
         // MP4) ignores this, so onStateChanged also seeks manually at readyToPlay.
         options.startPlayTime = discMenu == nil ? req.startSeconds : 0   // #978: a menu FIFO cannot seek
@@ -356,7 +364,8 @@ final class PlaybackCoordinator: ObservableObject {
         activeRef = req.ref
         request = req
         loadArtwork(req)
-        mark("play ref=\(req.ref) start=\(req.startSeconds)s url=\(req.url ?? req.videoUrl ?? "-")")
+        mark("play ref=\(req.ref) start=\(req.startSeconds)s url=\(req.dub == true ? "<dub>" : req.url ?? req.videoUrl ?? "-")")
+        watchDub(req.dub == true)
     }
 
     func attachSubtitle(_ json: String) {
@@ -464,6 +473,7 @@ final class PlaybackCoordinator: ObservableObject {
             on = audio[i]
             if !audio[i].isEnabled { p.select(track: audio[i]) }
         }
+        if req.dub == true { captionsOff(p) } // #1065: its mode is off already
         guard let ask = req.bgAudioQuiet else { return }
         // KSPlayer names an untitled track by its language or codec: that is no label.
         let label = on.flatMap { $0.name == $0.languageCode || $0.name == ($0 as? FFmpegAssetTrack)?.codecName ? nil : $0.name }
@@ -473,7 +483,11 @@ final class PlaybackCoordinator: ObservableObject {
         guard quiet else { return }
         subtitleMode = .off
         options.autoSelectEmbedSubtitle = false
-        // AVPlayer shows a track of its own by the system's caption settings, whatever the mode.
+        captionsOff(p)
+    }
+
+    /// AVPlayer shows a track of its own by the system's caption settings, whatever the mode.
+    private func captionsOff(_ p: MediaPlayerProtocol) {
         if let item = (p as? KSAVPlayer)?.player.currentItem {
             Task {
                 guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
@@ -761,9 +775,14 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     func onProgress(current: TimeInterval, total: TimeInterval) {
+        // #1065: KSPlayerLayer reports the full length just before a finish without an error, also when a stream broke off.
+        // Of a dub the player's own clock counts, and KSPlayer's second engine, after an error, opens where the first stopped.
+        let dub = request?.dub == true
+        let current = dub ? remotePosition : current
         guard current.isFinite, current > 0 else { return }
         if !perfLogged, let line = perfLine() { perfLogged = true; mark(line) }
         lastPositionMs = Int(current * 1000)
+        if dub { options.startPlayTime = current }
         lastDurationMs = Int(max(0, total) * 1000)
         #if os(iOS)
         // Self-throttled to one push per 15 s — the widget runs its own clock between them.
@@ -833,14 +852,52 @@ final class PlaybackCoordinator: ObservableObject {
 
     /// The natural end, or #560's Next episode (SkipOverlay.swift) with `next: true` for the page.
     func onFinish(error: Error?, next: Bool = false) {
-        mark("finish err=\(error?.localizedDescription ?? "nil")\(next ? " next" : "")")
+        if request?.dub == true {
+            let failed = DubPlayback.failed(error: error != nil, next: next, position: Double(lastPositionMs) / 1000, duration: remoteDuration)
+            // The code only: an error can name the address.
+            mark("finish dub failed=\(failed) err=\((error as NSError?).map { "\($0.domain) \($0.code)" } ?? "nil")\(next ? " next" : "")")
+            if failed {
+                emit("dobbyNativePlaybackEnded", completed: false, extra: ["errorCode": DubPlayback.errorCode])
+                clear()
+                return
+            }
+        } else {
+            mark("finish err=\(error?.localizedDescription ?? "nil")\(next ? " next" : "")")
+        }
         emit("dobbyNativePlaybackEnded", completed: error == nil, extra: next ? ["next": true] : [:])
         clear()
+    }
+
+    /// #1065: once a second, a dub that stands still for too long ends as a failed one: neither engine gives up by itself
+    /// on a host that stopped answering.
+    private func watchDub(_ on: Bool) {
+        dubTimer?.invalidate()
+        dubTimer = nil
+        guard on else { return }
+        dubWatch = DubPlayback()
+        dubTimer = .scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.wakeLoadedPlayer()
+                guard self.dubWatch.isStuck(at: self.remotePosition, paused: self.remotePaused) else { return }
+                self.onFinish(error: URLError(.timedOut))
+            }
+        }
+    }
+
+    /// After a seek within what is loaded already, KSAVPlayer waits for a change of the loaded ranges before it plays again,
+    /// and with a full buffer none comes: it is told of one, and reads them anew.
+    private func wakeLoadedPlayer() {
+        guard let layer = player.playerLayer, layer.state == .buffering, let engine = (layer.player as? KSAVPlayer)?.player,
+              engine.rate == 0, let item = engine.currentItem, item.isPlaybackLikelyToKeepUp else { return }
+        item.willChangeValue(for: \.loadedTimeRanges)
+        item.didChangeValue(for: \.loadedTimeRanges)
     }
 
     // MARK: Internals
 
     private func clear() {
+        watchDub(false)
         // Don't resetPlayer() here: it nils playerLayer, and KSVideoPlayer.updateView
         // then sees playerLayer.url != url and recreates+autoplays the layer (infinite
         // loop on finish). Setting request=nil removes the overlay; SwiftUI's
@@ -1032,6 +1089,18 @@ final class PreferredTrackOptions: KSOptions {
 
     override func wantedAudio(tracks: [MediaPlayerTrack]) -> Int? {
         TrackPreference.pick(tracks.map(\.languageCode), priority: audioPriority)
+    }
+}
+
+/// #1065: KSPlayer's log (its own lines and FFmpeg's warnings, which name addresses), without those once a dub has played:
+/// for the rest of the run, as a player that is shutting down still writes.
+private final class AddressFreeLog: LogHandler {
+    static var hides = false
+    private let log: LogHandler
+    init(_ log: LogHandler) { self.log = log }
+
+    func log(level: LogLevel, message: CustomStringConvertible, file: String, function: String, line: UInt) {
+        log.log(level: level, message: Self.hides ? DubPlayback.safeLog(message.description) : message, file: file, function: function, line: line)
     }
 }
 

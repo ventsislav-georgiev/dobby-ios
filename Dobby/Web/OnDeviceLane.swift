@@ -41,6 +41,13 @@ enum OnDeviceLane {
     static let searchCache = root.appendingPathComponent("search-cache", isDirectory: true)
     static let subtitleCache = root.appendingPathComponent("subtitles", isDirectory: true)
 
+    /// #1065: the dub lookup (Generated/DubAnswers.swift, scripts/copy-dub-source.sh), nil in a build without it or its
+    /// settings. It needs no Python; its list is kept under `root`. A seam for the check.
+    static var dub: DubAnswers? = Bundle.main.url(forResource: "dub", withExtension: "conf").flatMap {
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return DubAnswers(conf: $0, copy: root.appendingPathComponent("dub-films.json"))
+    }
+
     /// The answer for one `dobby-api://streaming/…` or `dobby-api://subtitles/…` request.
     static func answer(_ url: URL, _ method: String, _ body: Data?) -> (status: Int, contentType: String, body: Data, cacheControl: String) {
         let path = url.path
@@ -53,6 +60,7 @@ enum OnDeviceLane {
         // #1064: beside a full search, never instead of it; no answer in time is an empty one.
         case ("streaming", "/fullsearch/bg"):
             a = (bounded(bgWait) { fullSearch(query, bulgarian: true) } ?? nil) ?? .json(200, "{\"streams\":[]}")
+        case ("streaming", "/dub"), ("streaming", "/dub/resolve"), ("streaming", "/dub/films"): a = dubAnswer(path, query)
         case ("subtitles", "/search"): a = subSearch(query)
         case ("subtitles", "/fetch"): a = fetch(OnDeviceRouting.fetchFields(query: query, body: method == "POST" ? body : nil))
         case ("subtitles", _) where path.hasPrefix("/file/"): a = file(String(path.dropFirst("/file/".count)))
@@ -161,6 +169,21 @@ enum OnDeviceLane {
         let result = parse(python.call("split", json(["settings": settings, "hashes": found.map(\.hash)])))
         if let status = result["status"] as? Int { return ([], .error(status, result["error"] as? String ?? "Refused")) }
         return ((result["cached"] as? [Any] ?? []).map { $0 as? Bool ?? false }, nil)
+    }
+
+    // MARK: - Dub
+
+    /// #1065: the server's own answer. Its requests have their time limits, so this wait ends.
+    private static func dubAnswer(_ path: String, _ query: [String: String]) -> Answer {
+        guard let dub else { return .error(404, "Not in this build") }
+        let done = DispatchSemaphore(value: 0)
+        var out = (status: 502, body: "")
+        Task.detached {
+            out = await dub.answer(String(path.dropFirst())) { query[$0] }
+            done.signal()
+        }
+        done.wait()
+        return .json(out.status, out.body)
     }
 
     // MARK: - Subtitles

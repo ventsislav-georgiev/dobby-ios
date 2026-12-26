@@ -30,6 +30,9 @@ build-mac-release/
 Dobby/Shell/*
 !Dobby/Shell/.gitkeep
 
+# #1065: written from the private sibling checkout by scripts/copy-dub-source.sh on every build.
+Generated/
+
 # Agent scratch/evidence, never published
 .claude-work/
 

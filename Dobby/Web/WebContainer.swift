@@ -41,6 +41,7 @@ struct WebContainer {
         // #483: advertised from the bundle (a file check, no interpreter start on main), then taken
         // back below if the interpreter will not start.
         BridgeInjection.onDeviceSearch = PythonRuntime.bundled
+        BridgeInjection.onDeviceDub = OnDeviceLane.dub != nil
         let ucc = WKUserContentController()
         ucc.add(coordinator, name: AppConfig.bridgeName)
         ucc.addUserScript(BridgeInjection.userScript())

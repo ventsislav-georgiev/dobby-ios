@@ -15,6 +15,7 @@ enum BridgeInjectionCheck {
             ("setOfflineRefreshesOnlyWhenTheDoneSetChanges", setOfflineRefreshesOnlyWhenTheDoneSetChanges),
             ("externalURLOpensOnlyHttpsFromTheMainFrame", externalURLOpensOnlyHttpsFromTheMainFrame),
             ("youTubeFetchesGoToTheCoreOnlyPiLess", youTubeFetchesGoToTheCoreOnlyPiLess),
+            ("dubFlagFollowsTheLane", dubFlagFollowsTheLane),
         ]
         let only = Set(CommandLine.arguments.dropFirst())
         for (name, run) in checks where only.isEmpty || only.contains(name) { run() }
@@ -68,6 +69,19 @@ enum BridgeInjectionCheck {
         withPi.evaluateScript("var window = this;" + stub + BridgeInjection.coreFetchShim(piEnabled: true) + "fetch('/api/smarttube/config');")
         check(withPi.evaluateScript("sent.join(' ')")?.toString() == "/api/smarttube/config",
               "#639: with a Pi, /api/smarttube/* must stay on the Pi")
+    }
+
+    /// #1065: the page asks dobby-api://streaming/dub only with this flag, which is off unless the app has the lane, and
+    /// stays when Python would not start.
+    static func dubFlagFollowsTheLane() {
+        for on in [false, true] {
+            BridgeInjection.onDeviceDub = on
+            BridgeInjection.withdrawOnDeviceSearch(from: nil)
+            let (ctx, _) = page("")
+            check(ctx.evaluateScript("window.Dobby.onDeviceDub === \(on) && window.Dobby.onDeviceSearch === false")?.toBool() == true,
+                  "#1065: window.Dobby.onDeviceDub must be \(on)")
+        }
+        BridgeInjection.onDeviceDub = false
     }
 
     final class Thrown { var all: [String] = [] }

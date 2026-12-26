@@ -92,6 +92,10 @@ enum BridgeInjection {
     /// true only while `PythonRuntime.shared` is non-nil, without the main thread ever starting Python.
     static var onDeviceSearch = false
 
+    /// #1065: `window.Dobby.onDeviceDub`, the page's switch for `dobby-api://streaming/dub` (OnDeviceLane.dub). Not
+    /// taken back with onDeviceSearch: that lane has no Python.
+    static var onDeviceDub = false
+
     /// #486: what openExternal may open: an https link with a host, posted by the app page's main frame (a sub-frame
     /// reaches the message handler too). nil refuses it. No host list: this repo names no server.
     static func externalURL(_ payload: Any?, mainFrame: Bool) -> URL? {
@@ -152,6 +156,8 @@ enum BridgeInjection {
             canPlayNative: \(canPlayNative ? "true" : "false"),
             // #483: this build answers the search and subtitle routes itself (dobby-api://streaming, ://subtitles).
             onDeviceSearch: \(onDeviceSearch ? "true" : "false"),
+            // #1065: and, with its settings in the bundle, dobby-api://streaming/dub.
+            onDeviceDub: \(onDeviceDub ? "true" : "false"),
             // Audio is routed to a car head unit. Pushed by the wrapper on every
             // route change (and once after 'ready'); read it, don't set it.
             isCarAudio: false,
