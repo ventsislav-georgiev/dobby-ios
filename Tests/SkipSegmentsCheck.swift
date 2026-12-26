@@ -108,10 +108,10 @@ enum SkipSegmentsCheck {
         _ = run(&s, btn, [84, 99])
         _ = s.tick(ref: "r2", position: 99, duration: 1430, skip: btn)
         check(s.button == .intro, "a new ref starts a fresh window")
-        // Credits are unaffected: Next episode stays up however long.
+        // Next episode outlasts it (its own minute: guessChecks).
         s = SkipState()
-        _ = run(&s, segments(creditsMode: .button), [1300, 1316, 1400, 1428])
-        check(s.nextShown, "the Next episode button is not windowed")
+        _ = run(&s, segments(creditsMode: .button), [1300, 1316, 1350])
+        check(s.nextShown, "the Next episode button outlasts the 15 s")
 
         // Absent mode reads as button (never auto).
         check(SkipSegments().introMode == .button && SkipSegments().recapMode == .button
@@ -176,7 +176,7 @@ enum SkipSegmentsCheck {
         _ = run(&s, segments(), [1300, 1303])
         s.cancelCountdown()
         check(s.nextShown && s.countdown == nil, "a cancelled countdown leaves the button")
-        check(run(&s, segments(), [1311, 1400]) == [nil, nil] && s.nextShown, "a cancelled countdown never fires")
+        check(run(&s, segments(), [1311, 1350]) == [nil, nil] && s.nextShown, "a cancelled countdown never fires")
 
         // The natural end inside a running countdown is next (credits within 10 s of the end).
         s = SkipState()
@@ -278,6 +278,19 @@ enum SkipSegmentsCheck {
         check(!s.nextShown, "a seek back before the guessed start hides it")
         _ = run(&s, guess("45"), [1400])
         check(s.nextShown, "reaching the guessed start again shows it")
+
+        // #1037: a minute of playback from the entry, then it goes; a new entry shows it again.
+        for skip in [segments(), guess("130")] {
+            s = SkipState()
+            _ = run(&s, skip, [1300]); s.cancelCountdown()
+            _ = run(&s, skip, [1359.9])
+            check(s.nextShown, "the Next button stands for a minute")
+            _ = run(&s, skip, [1360])
+            check(!s.nextShown, "and goes after it")
+            check(run(&s, skip, [1420]) == [nil] && !s.nextShown, "and stays away")
+            _ = run(&s, skip, [1200, 1400])
+            check(s.nextShown, "a new entry shows it again")
+        }
 
         // Never a countdown, a jump or a next on the natural end, whatever the mode.
         for mode in ["auto", "button"] {

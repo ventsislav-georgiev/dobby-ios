@@ -110,6 +110,8 @@ struct SkipState: Equatable {
     var landed = true
     /// The "Next episode" button.
     var nextShown = false
+    /// Where playback entered the credits; the button shows only for `nextSeconds` of playback from there (#1037).
+    var nextFrom: Double?
     /// Where the auto countdown fires, nil when none runs (button mode, or cancelled).
     var countdownEnd: Double?
     /// Whole seconds left on the countdown, drawn on the button.
@@ -117,6 +119,7 @@ struct SkipState: Equatable {
 
     static let labelSeconds = 3.0
     static let buttonSeconds = 15.0
+    static let nextSeconds = 60.0
     static let countdownSeconds = 10.0
 
     /// One position tick. Returns the seek an auto-skip asks for, or `.next` when the
@@ -158,12 +161,14 @@ struct SkipState: Equatable {
         // measured start counts down: a guess (#1035) shows the button and nothing more.
         let atCredits = skip.hasNext && skip.creditsMode != .off
             && skip.creditsStart(duration: duration).map { position >= $0 } == true
-        if atCredits, !nextShown {
-            nextShown = true
+        if atCredits, nextFrom == nil {
+            nextFrom = position
             if skip.creditsMode == .auto, skip.credits != nil { countdownEnd = position + Self.countdownSeconds }
-        } else if !atCredits, nextShown {
-            nextShown = false; countdownEnd = nil
+        } else if !atCredits {
+            nextFrom = nil; countdownEnd = nil
         }
+        // Nobody presses it after a minute, and a wrong start must not hold it on screen.
+        nextShown = nextFrom.map { position - $0 < Self.nextSeconds } ?? false
         if let endAt = countdownEnd {
             let left = endAt - position
             countdown = max(0, Int(left.rounded(.up)))
