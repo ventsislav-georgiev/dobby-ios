@@ -3,7 +3,7 @@ import os
 
 /// #483: the Pi's search and subtitle routes answered on the device, the Apple counterpart of
 /// dobby-android's own on-device lanes. The page reaches them through `apiUrlFor`
-/// (js/01-state-init.js, #484) as `dobby-api://streaming/fullsearch[/partial]` and
+/// (js/01-state-init.js, #484) as `dobby-api://streaming/fullsearch[/partial|/bg]` and
 /// `dobby-api://subtitles/{search, fetch, file/<key>/<name>}` once `window.Dobby.onDeviceSearch`
 /// is true, and reads the same bodies and status codes the Pi and Android give it. Decisions and
 /// bodies are OnDeviceRouting (pure); the rows are shaped by the bundled Python entry; this file is
@@ -31,6 +31,8 @@ enum OnDeviceLane {
     private static let downloadLock = NSLock()
     private static let lockWait = 12.0
     private static let subsWait = 60.0
+    /// #1064: a seam, so the check need not wait it out.
+    static var bgWait = OnDeviceRouting.bgWaitSeconds
 
     /// Caches/<bundle id>/…: the Mac app is not sandboxed, so plain Caches is the user's shared one.
     /// The Python entry keeps its own working directory under `root` and names it itself.
@@ -48,6 +50,9 @@ enum OnDeviceLane {
         switch (url.host?.lowercased() ?? "", path) {
         case ("streaming", "/fullsearch"): a = fullSearch(query)
         case ("streaming", "/fullsearch/partial"): a = partial(query)
+        // #1064: beside a full search, never instead of it; no answer in time is an empty one.
+        case ("streaming", "/fullsearch/bg"):
+            a = (bounded(bgWait) { fullSearch(query, bulgarian: true) } ?? nil) ?? .json(200, "{\"streams\":[]}")
         case ("subtitles", "/search"): a = subSearch(query)
         case ("subtitles", "/fetch"): a = fetch(OnDeviceRouting.fetchFields(query: query, body: method == "POST" ? body : nil))
         case ("subtitles", _) where path.hasPrefix("/file/"): a = file(String(path.dropFirst("/file/".count)))
@@ -73,14 +78,22 @@ enum OnDeviceLane {
 
     // MARK: - Full search
 
-    private static func fullSearch(_ query: [String: String]) -> Answer {
+    /// `bulgarian` (#1064) runs the one source for Bulgarian audio: `only` keeps the running search in Python
+    /// untouched, the cache file is its own, and the answer has just the rows that play now. A search
+    /// that comes in after `bgWait` still fills that file, for the next time the list opens.
+    private static func fullSearch(_ query: [String: String], bulgarian: Bool = false) -> Answer {
         guard let python = PythonRuntime.shared else { return .error(503, "Full search is not in this build") }
         let settings = settings()
         if let refused = split(python, settings, []).refused { return refused }
         let cacheKey: String, params: [String: String], refresh: Bool
-        switch OnDeviceRouting.fullSearchPlan(query) {
+        switch OnDeviceRouting.fullSearchPlan(query, bulgarian: bulgarian) {
         case .answer(let refused): return refused
         case let .search(k, p, r): (cacheKey, params, refresh) = (k, p, r)
+        }
+        func body(_ found: [OnDeviceRouting.Found], fromCache: Bool) -> Answer {
+            let flags = split(python, settings, found).flags
+            return .json(200, bulgarian ? "{\"streams\":" + OnDeviceRouting.shapes(found, flags, wantCached: true) + "}"
+                                        : OnDeviceRouting.streamsJson(found, flags, fromCache: fromCache))
         }
         // Only the slow search is cached; the split is recomputed on every answer.
         let cacheFile = searchCache.appendingPathComponent(OnDeviceRouting.cacheFileName(cacheKey))
@@ -89,20 +102,20 @@ enum OnDeviceLane {
             if !hit.isEmpty {
                 // LRU by mtime: a hit is touched so the trim keeps it.
                 try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: cacheFile.path)
-                return .json(200, OnDeviceRouting.streamsJson(hit, split(python, settings, hit).flags, fromCache: true))
+                return body(hit, fromCache: true)
             }
         }
         var call: [String: Any] = params
-        call["timeout"] = OnDeviceRouting.budgetSeconds
+        call["timeout"] = bulgarian ? OnDeviceRouting.bgBudgetSeconds : OnDeviceRouting.budgetSeconds
         call["wait"] = OnDeviceRouting.waitSeconds
         call["settings"] = settings
         call["cacheDir"] = root.path
         let result = parse(python.call("search", json(call)))
         let found = streams(result["streams"])
-        log.info("lane fullsearch sources=\(progress(result["progress"])?.last ?? 0) results=\(found.count) timedOut=\(result["timedOut"] as? Bool ?? false)")
+        log.info("lane fullsearch bg=\(bulgarian) sources=\(progress(result["progress"])?.last ?? 0) results=\(found.count) timedOut=\(result["timedOut"] as? Bool ?? false)")
         guard !found.isEmpty else { return .json(200, "{\"streams\":[]}") }
         writeCache(cacheFile, found, limit: OnDeviceRouting.cacheLimit(result["cacheSize"]))
-        return .json(200, OnDeviceRouting.streamsJson(found, split(python, settings, found).flags, fromCache: false))
+        return body(found, fromCache: false)
     }
 
     /// Live progress of the running (or last) search; with `cache=1` its rows split as the search's are.

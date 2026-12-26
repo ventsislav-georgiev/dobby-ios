@@ -425,6 +425,11 @@ for PURE in SubtitleOrdering SubsDelayModel AspectModel AudioTrackLabel StyleShe
   "$OUTP"
 done
 
+# #1064: the lane itself, with a stand-in for Python and a scratch home for its cache.
+OUTL="$(mktemp -d)"
+xcrun swiftc -o "$OUTL/lane-check" Dobby/Playback/OnDeviceRouting.swift Dobby/Web/OnDeviceLane.swift Tests/OnDeviceLaneCheck.swift
+CFFIXED_USER_HOME="$OUTL" "$OUTL/lane-check"
+
 # #586: the subtitle mode: the payload field read with its default (missing or unknown is on) and
 # the auto-pick it gates (TrackPreference.pickSubtitle), off picks nothing, forced only a forced track.
 OUTM="$(mktemp -d)/subtitle-mode-check"
