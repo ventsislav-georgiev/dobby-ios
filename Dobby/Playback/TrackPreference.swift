@@ -69,8 +69,22 @@ enum TrackPreference {
     static func isBulgarianAudio(language: String?, label: String?, audioTracks: Int, named: Bool) -> Bool {
         if let code = LanguageCodes.normalize(language) { return code == "bg" }
         guard let label, !label.trimmingCharacters(in: .whitespaces).isEmpty else { return audioTracks == 1 && named }
-        func has(_ pattern: String) -> Bool { label.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
-        return has(#"(?<!\p{L})(?:bulgarian|bulg?|bgaudio|bg|бг|българск\p{L}*)(?!\p{L})"#) && !has(#"(?<!\p{L})sub|суб"#)
+        return namesBulgarian(label) && label.range(of: #"(?<!\p{L})sub|суб"#, options: [.regularExpression, .caseInsensitive]) == nil
+    }
+
+    /// #1070: whether a file has no Bulgarian audio for certain: every audio track names its language, and none is
+    /// Bulgarian by it or by its name. English alone tells nothing: a Matroska track without a
+    /// language counts as English. The Android player's BulgarianAudio.none.
+    static func noBulgarianAudio(_ tracks: [(language: String?, label: String?)]) -> Bool {
+        tracks.contains { LanguageCodes.normalize($0.language) != "en" } && tracks.allSatisfy { track in
+            guard let code = LanguageCodes.normalize(track.language), !["bg", "mul", "zxx", "mis"].contains(code),
+                  code.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil else { return false }
+            return !namesBulgarian(track.label ?? "")
+        }
+    }
+
+    private static func namesBulgarian(_ label: String) -> Bool {
+        label.range(of: #"(?<!\p{L})(?:bulgarian|bulg?|bgaudio|bg|бг|българск\p{L}*)(?!\p{L})"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// A forced marking in a track's title or label ("English (Forced)", "eng.forced").

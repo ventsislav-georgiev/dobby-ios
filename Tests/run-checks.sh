@@ -553,6 +553,8 @@ for text, why in [
     ("                item.select(nil, in: group)\n", "AVPlayer's own caption pick is taken back"),
     ("        subtitleMode = SubtitleMode(req.subtitleMode)\n        bgAudio = nil\n", "the next play decides again"),
     ("        if let bgAudio { report[\"bgAudio\"] = bgAudio }\n", "the page is told in the subtitle tracks report"),
+    ("        if req.bgAudioQuiet != nil || req.bgAudioCheck == true,", "#1070: only a page that asked is told that the file has none"),
+    ("TrackPreference.noBulgarianAudio(p.tracks(mediaType: .audio).map { ($0.languageCode, $0.name) }) { report[\"bgAudioNone\"] = true }\n", "#1070: from every audio track"),
 ]:
     if src.count(text) != 1:
         sys.stderr.write("FAIL: %s: expected exactly one %r (#1052)\n" % (why, text))

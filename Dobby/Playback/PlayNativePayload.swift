@@ -16,6 +16,7 @@ struct PlayNativePayload: Decodable {
     let subtitleMode: String?    // #586 "on" | "forced" | "off"; read through SubtitleMode(_:), missing or unknown is on
     let subtitlePick: SubtitlePick?   // #1034 the show's own hand pick, tried before the automatic rule
     let bgAudioQuiet: String?    // #1052 "ask" | "named" (TrackPreference.isBulgarianAudio): no subtitle by itself over Bulgarian audio
+    let bgAudioCheck: Bool?      // #1070 the source is marked as Bulgarian audio: say when the file has none (bgAudioNone)
     let dub: Bool?               // #1065 the stream's address has a token and the page needs to know how it ended (DubPlayback)
     let allowBookmarks: Bool?
     let subs: [SubtitleTrack]?
