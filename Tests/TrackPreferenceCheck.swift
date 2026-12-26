@@ -51,6 +51,14 @@ enum TrackPreferenceCheck {
         }
         check(bg("und", nil, 1, true), "an only track with nothing: the source's name (#1052)")
         check(!bg(nil, " ", 1, false) && !bg(nil, nil, 2, true), "no name, or several tracks: only the track's own words (#1052)")
+        // #1070: a file without Bulgarian audio for certain, the cases of BulgarianAudioTest.
+        func none(_ tracks: (String?, String?)...) -> Bool { TrackPreference.noBulgarianAudio(tracks.map { (language: $0.0, label: $0.1) }) }
+        check(none(("en", nil), ("jpn", "Commentary"), ("pt-BR", "")), "every track names its language, none is Bulgarian (#1070)")
+        check(!none(), "no audio track says nothing (#1070)")
+        for lang in [nil, "", " ", "und", "mul", "zxx", "mis", "unknown", "bg", "bul", "bg-BG"] {
+            check(!none(("en", nil), (lang, nil)), "\(lang ?? "nil") beside English says nothing (#1070)")
+        }
+        for label in ["Bulgarian", "BG Audio", "БГ аудио", "Български дублаж"] { check(!none(("en", nil), ("en", label)), "\(label) says nothing (#1070)") }
         print("TrackPreferenceCheck: all checks passed")
     }
 }

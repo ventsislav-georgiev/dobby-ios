@@ -524,6 +524,8 @@ final class PlaybackCoordinator: ObservableObject {
         var report: [String: Any] = ["ref": req.ref, "langs": langs]
         if let selectedLang { report["selectedLang"] = selectedLang }
         if let bgAudio { report["bgAudio"] = bgAudio } // #1052: before the page picks an online one
+        if req.bgAudioQuiet != nil || req.bgAudioCheck == true,   // #1070: a wrong mark on the source
+           TrackPreference.noBulgarianAudio(p.tracks(mediaType: .audio).map { ($0.languageCode, $0.name) }) { report["bgAudioNone"] = true }
         guard let json = Self.json(report) else { return }
         bridge?.callJS("window.dobbyNativeSubtitleTracks && window.dobbyNativeSubtitleTracks(\(json));")
         mark("subtitle tracks mode=\(mode.rawValue) langs=\(langs) selected=\(selectedLang ?? "-") bgAudio=\(bgAudio.map(String.init) ?? "-") audio=\(p.tracks(mediaType: .audio).first { $0.isEnabled }?.languageCode ?? "-")")

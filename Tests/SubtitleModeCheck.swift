@@ -86,6 +86,7 @@ enum SubtitleModeCheck {
         // #1052: the page's question about Bulgarian audio; an older page sends none.
         check(PlayNativePayload.decode(#"{"ref":"r","bgAudioQuiet":"named"}"#)?.bgAudioQuiet == "named", "decode: bgAudioQuiet")
         check(PlayNativePayload.decode(#"{"ref":"r"}"#).map { $0.bgAudioQuiet == nil } == true, "decode: no bgAudioQuiet")
+        check(PlayNativePayload.decode(#"{"ref":"r","bgAudioCheck":true}"#)?.bgAudioCheck == true, "decode: bgAudioCheck (#1070)")
         print("SubtitleModeCheck: all checks passed")
     }
 }
