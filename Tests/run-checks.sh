@@ -2377,6 +2377,22 @@ if [ "$(uname -s)" = "Darwin" ]; then
   "$OUT1066"
 fi
 
+# Its wiring: a play of the native player closes it, it does not open beside one, and only the app page's main frame opens it.
+python3 -I - <<'DUBPAGESPY'
+import sys
+def fail(m):
+    print("FAIL: " + m); sys.exit(1)
+if "    func play(_ req: PlayNativePayload) {\n        dubPages.close()\n" not in open("Dobby/Playback/PlaybackCoordinator.swift").read():
+    fail("PlaybackCoordinator.play must close the dub's web player first: the two would play at once")
+bridge = open("Dobby/Web/WebBridge.swift").read()
+case = bridge[bridge.index('case "playDubPages":'):bridge.index('case "attachSubtitle":')]
+if "guard mainFrame, playback.activeRef == nil," not in case or "pauseAllMediaPlayback" not in case:
+    fail("playDubPages must be the main frame's, refused while the native player has a play, and stop the page's own sound")
+if "DubPagesView(model: playback.dubPages)" not in open("Dobby/ContentView.swift").read():
+    fail("ContentView must show DubPagesView")
+print("PASS: the dub's web player and the native player are never up together (#1066)")
+DUBPAGESPY
+
 # #151 wiring. Everything above runs the shell's pieces in isolation: the rewrite as a
 # pure function, the handler behind a WKWebView the CHECK configures. None of it observes
 # whether the app ever takes the offline branch — the exact "helper pinned, call site
