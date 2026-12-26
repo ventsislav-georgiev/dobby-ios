@@ -444,6 +444,7 @@ src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "Play
 for text, why in [
     ("url=\\(req.dub == true ? \"<dub>\" : ", "the play line has no address"),
     ("        options.referer = req.dub == true ? nil : ", "no referer goes along"),
+    ("        options.userAgent = req.dub == true ? \"KSPlayer\" : ", "the player goes by its own name"),
     ("        KSOptions.logger = AddressFreeLog(KSOptions.logger)\n", "the player's own log is filtered"),
     ("        if req.dub == true { AddressFreeLog.hides = true }\n", "from the first dub on"),
     ("message: Self.hides ? DubPlayback.safeLog(message.description) : message", "by the checked rule"),

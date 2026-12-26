@@ -340,7 +340,8 @@ final class PlaybackCoordinator: ObservableObject {
         RenderProbe.beforeOpen()   // #537: selftest-only experiment switches, inert otherwise
         #endif
         // FFmpeg/HTTP layer headers for direct googlevideo / origin streams.
-        options.userAgent = AppConfig.streamUserAgent
+        // #1065: a dub's host gets the player's own name, never a browser's.
+        options.userAgent = req.dub == true ? "KSPlayer" : AppConfig.streamUserAgent
         options.referer = req.dub == true ? nil : AppConfig.serverURL?.absoluteString
         if req.dub == true { AddressFreeLog.hides = true }
         // Resume: native demuxer seek for the FFmpeg/ME path (MKV etc). AVPlayer (HLS/
