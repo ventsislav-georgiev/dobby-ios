@@ -781,6 +781,7 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     func onProgress(current: TimeInterval, total: TimeInterval) {
+        wakeLoadedPlayer()
         // #1065: KSPlayerLayer reports the full length just before a finish without an error, also when a stream broke off.
         // Of a dub the player's own clock counts, and KSPlayer's second engine, after an error, opens where the first stopped.
         let dub = request?.dub == true
@@ -884,7 +885,6 @@ final class PlaybackCoordinator: ObservableObject {
         dubTimer = .scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.wakeLoadedPlayer()
                 guard self.dubWatch.isStuck(at: self.remotePosition, paused: self.remotePaused) else { return }
                 self.onFinish(error: URLError(.timedOut))
             }
@@ -892,9 +892,11 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     /// After a seek within what is loaded already, KSAVPlayer waits for a change of the loaded ranges before it plays again,
-    /// and with a full buffer none comes: it is told of one, and reads them anew.
+    /// and with a full buffer none comes: it is told of one, and reads them anew. #1073: seen with any HLS stream, so for
+    /// every play. Never one that is paused, still seeking (the ranges are then the old place's) or short of data.
     private func wakeLoadedPlayer() {
-        guard let layer = player.playerLayer, layer.state == .buffering, let engine = (layer.player as? KSAVPlayer)?.player,
+        guard let layer = player.playerLayer, layer.state == .buffering, layer.player.playbackState == .playing,
+              let engine = (layer.player as? KSAVPlayer)?.player,
               engine.rate == 0, let item = engine.currentItem, item.isPlaybackLikelyToKeepUp else { return }
         item.willChangeValue(for: \.loadedTimeRanges)
         item.didChangeValue(for: \.loadedTimeRanges)
