@@ -182,6 +182,8 @@ enum BridgeInjection {
             discTitles: function (isoUrl, cb) { post('discTitles', { arg: String(isoUrl), cb: String(cb) }); },
             discFolderTitles: function (filesJson, cb) { post('discFolderTitles', { arg: String(filesJson), cb: String(cb) }); },
             playNative: function (json) { post('playNative', json); },
+            // #1078: a source that never opened, with the page's times of the try; the player reads them from playNative's `play`.
+            playUnresolved: function (json) { post('playUnresolved', json); },
             attachSubtitle: function (json) { post('attachSubtitle', json); },
             setSubtitleCatalog: function (json) { post('setSubtitleCatalog', json); },
             setSubtitleOffsetMs: function (ref, ms) { post('setSubtitleOffsetMs', { ref: ref, ms: ms }); },

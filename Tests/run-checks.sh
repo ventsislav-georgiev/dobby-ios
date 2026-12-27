@@ -143,6 +143,7 @@ reads = {
     "SPONSORWIRINGPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "SUBTITLEMODEWIRINGPY": ([SW], ['src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")'], []),
     "SHOWCHOICEWIRINGPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
+    "PLAYWATCHWIRINGPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "BACKGROUNDVIDEOWIRINGPY": ([SW], ['src = strip_swift(open("Dobby/Playback/PlaybackCoordinator.swift").read(), "PlaybackCoordinator.swift")'], []),
     "FULLSCREENTITLEBARPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "SHARELINKPY": ([SW], ['link = strip_swift(open("Shared/YouTubeLink.swift").read(), "YouTubeLink.swift")',
@@ -226,6 +227,41 @@ print("PASS: %s strip through the probed Tests/swift_strip.py and Tests/js_strip
       "literal's JS before reading its members, and no Swift-reading block defines its own stripper "
       "(#190, #194)" % ", ".join(sorted(reads)))
 SWIFTSTRIPWIRINGPY
+
+# #1078: the record of slow starts and buffering (PlayRecord), its files and its report (PlayLog), and the player's calls to it.
+OUTPR="$(mktemp -d)/play-record-check"
+xcrun swiftc -o "$OUTPR" Dobby/AppConfig.swift Dobby/Diagnostics/DiagReport.swift Dobby/Diagnostics/PlayRecord.swift \
+  Dobby/Diagnostics/PlayLog.swift Dobby/Playback/PlayNativePayload.swift Dobby/Playback/SkipSegments.swift Tests/PlayRecordCheck.swift
+"$OUTPR"
+python3 - <<'PLAYWATCHWIRINGPY'
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+src = {}
+for path in ["Dobby/Playback/PlaybackCoordinator.swift", "Dobby/Playback/PlayWatch.swift", "Dobby/Web/WebBridge.swift"]:
+    src[path] = strip_swift(open(path).read(), path)
+player, watch, bridge = src.values()
+for text, where, why in [
+    ("        plays.start(req, disc: req.disc.isDisc) { [weak self] in self?.player.playerLayer }\n        if req.disc.isDisc {\n", player, "every play has a record"),
+    ("        mark(\"disc open menu\")\n        plays.drop()\n", player, "but a disc's menu"),
+    ("        mark(\"state=\\(state)\")\n        plays.sample(state)\n", player, "each change of the player"),
+    ("        wakeLoadedPlayer()\n        plays.sample()\n", player, "and ten times a second"),
+    ("        plays.reopened()\n        adaptiveManifestURL = mpd\n", player, "another quality is the viewer's wait"),
+    ("    private func clear() {\n        watchDub(false)\n        plays.end(.closed)", player, "no end without its record"),
+    ("        case \"playUnresolved\":\n            if mainFrame, let json = payload as? String { playback.plays.unresolved(json) }\n", bridge, "from the app page only"),
+    ("        #if DEBUG || targetEnvironment(simulator)\n        return nil\n        #else\n        guard ProcessInfo.processInfo.environment[\"DOBBY_SELFTEST_URL\"] == nil else { return nil }\n",
+     watch, "a debug build, the simulator and a headless run send nothing"),
+    ("UIApplication.didEnterBackgroundNotification) { $0.save(.killed, wait: true) }\n", watch, "on disk before the app is suspended"),
+    ("            $0.log.send()\n", watch, "sent when it comes back"),
+]:
+    if where.count(text) != 1:
+        sys.stderr.write("FAIL: %s: expected exactly one %r (#1078)\n" % (why, text))
+        sys.exit(1)
+if watch.count("NSLog(") != 1 or "NSLog(\"%@\", DiagReport.redact(PlayLog.line + json))" not in watch:
+    sys.stderr.write("FAIL: PlayWatch logs the redacted record and nothing else (#1078)\n")
+    sys.exit(1)
+print("PASS: the player feeds the record of each play, and a debug build sends none (#1078)")
+PLAYWATCHWIRINGPY
 
 # Compile-time property with no runtime observable: a debug seam's call site behaves the same
 # whether it is #if DEBUG-gated or unconditional until someone sets the variable on a shipped

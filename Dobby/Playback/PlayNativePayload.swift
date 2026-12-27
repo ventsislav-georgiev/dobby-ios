@@ -19,6 +19,8 @@ struct PlayNativePayload: Decodable {
     let bgAudioCheck: Bool?      // #1070 the source is marked as Bulgarian audio: say when the file has none (bgAudioNone)
     let dub: Bool?               // #1065 the stream's address has a token and the page needs to know how it ended (DubPlayback)
     let allowBookmarks: Bool?
+    let kind: String?            // "trailer", else the film or episode; read by PlayWatch only
+    let play: Timing?            // #1078 how long the source took, for the record of slow starts (PlayRecord)
     let subs: [SubtitleTrack]?
 
     // OSD (#466, Android parity). All optional: an older page sends none of them.
@@ -50,6 +52,20 @@ struct PlayNativePayload: Decodable {
     let isoFiles: [String: DiscFileEntry]?
     let isoMode: String?
     let isoPlaylist: Int?
+
+    /// #1078: the page's own times of the start, numbers only; the bridge's playUnresolved sends the same. Never throws.
+    struct Timing: Decodable {
+        let pressedAt, searchMs, resolveMs, tries, sizeMb: Int64?
+        let lostNetwork: Bool
+        private enum K: String, CodingKey { case pressedAt, searchMs, resolveMs, tries, sizeMb, lostNetwork }
+        init(from decoder: Decoder) {
+            let c = try? decoder.container(keyedBy: K.self)
+            func number(_ key: K) -> Int64? { (try? c?.decode(Double.self, forKey: key)).flatMap { $0 }.flatMap { Int64(exactly: $0.rounded()) } }
+            pressedAt = number(.pressedAt); searchMs = number(.searchMs); resolveMs = number(.resolveMs)
+            tries = number(.tries); sizeMb = number(.sizeMb)
+            lostNetwork = (try? c?.decode(Bool.self, forKey: .lostNetwork)).flatMap { $0 } ?? false
+        }
+    }
 
     /// #1034: { lang, kind: "normal" | "sdh" | "forced", online }. Decoding never throws, as sponsorBlock below.
     struct SubtitlePick: Decodable {

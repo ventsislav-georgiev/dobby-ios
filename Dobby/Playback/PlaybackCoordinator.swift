@@ -36,6 +36,9 @@ final class PlaybackCoordinator: ObservableObject {
     /// #1066: a dub's web players. Any play of our own closes them.
     let dubPages = DubPages()
 
+    /// #1078: the record of slow starts and buffering.
+    let plays = PlayWatch()
+
     // KSOptions.isAutoPlay is a static (default true); plain options autoplay.
     // automaticWindowResize snaps the macOS window to the video's aspect ratio on
     // readyToPlay (shrinks it); we manage sizing / fullscreen ourselves.
@@ -178,6 +181,7 @@ final class PlaybackCoordinator: ObservableObject {
             }
         }
         mark("disc open menu")
+        plays.drop()
         open(req)
     }
 
@@ -223,6 +227,7 @@ final class PlaybackCoordinator: ObservableObject {
         discTask?.cancel()
         discTask = nil
         dropDisc()
+        plays.start(req, disc: req.disc.isDisc) { [weak self] in self?.player.playerLayer }
         if req.disc.isDisc {
             playDisc(req)
             return
@@ -263,6 +268,7 @@ final class PlaybackCoordinator: ObservableObject {
             } catch {
                 guard let self, !Task.isCancelled, self.activeRef == req.ref else { return }
                 self.mark("disc unsupported reason=\((error as? DiscError)?.reason ?? "io")")
+                self.plays.end(.error, error: DiscPlay.errorCode)
                 self.emit("dobbyNativePlaybackEnded", completed: false, extra: ["errorCode": DiscPlay.errorCode])
                 self.clear()
             }
@@ -302,6 +308,7 @@ final class PlaybackCoordinator: ObservableObject {
                 activeRef = req.ref
                 lastPositionMs = req.startMs ?? 0
                 emit("dobbyNativePlaybackEnded", completed: false)
+                plays.end(.error)
                 activeRef = nil
                 return
             }
@@ -310,6 +317,7 @@ final class PlaybackCoordinator: ObservableObject {
         }
         guard discURL != nil || (req.url ?? req.videoUrl) != nil else {
             NSLog("%@", "Dobby: play missing url ref=\(req.ref)")
+            plays.end(.error)
             return
         }
         didSeekToStart = false
@@ -668,6 +676,7 @@ final class PlaybackCoordinator: ObservableObject {
         resumeSeconds = position
         didSeekToStart = false
         options.startPlayTime = position
+        plays.reopened()
         adaptiveManifestURL = mpd
         mark("quality switch \(option.label ?? "?") pos=\(Int(position))s")
     }
@@ -676,6 +685,7 @@ final class PlaybackCoordinator: ObservableObject {
 
     func onStateChanged(_ state: KSPlayerState) {
         mark("state=\(state)")
+        plays.sample(state)
         // #541: a pause or a resume, from any source, reaches a remote sender at once. From the state handed in:
         // the layer's own state still reads the old value inside this callback (measured, a pause ticked paused=false).
         if didSeekToStart, (state == .paused) != lastPaused { remoteTick(paused: state == .paused) }
@@ -782,6 +792,7 @@ final class PlaybackCoordinator: ObservableObject {
 
     func onProgress(current: TimeInterval, total: TimeInterval) {
         wakeLoadedPlayer()
+        plays.sample()
         // #1065: KSPlayerLayer reports the full length just before a finish without an error, also when a stream broke off.
         // Of a dub the player's own clock counts, and KSPlayer's second engine, after an error, opens where the first stopped.
         let dub = request?.dub == true
@@ -863,6 +874,7 @@ final class PlaybackCoordinator: ObservableObject {
             let failed = DubPlayback.failed(error: error != nil, next: next, position: Double(lastPositionMs) / 1000, duration: remoteDuration)
             // The code only: an error can name the address.
             mark("finish dub failed=\(failed) err=\((error as NSError?).map { "\($0.domain) \($0.code)" } ?? "nil")\(next ? " next" : "")")
+            if failed { error.map(plays.end) ?? plays.end(.error, error: DubPlayback.errorCode) }
             if failed {
                 emit("dobbyNativePlaybackEnded", completed: false, extra: ["errorCode": DubPlayback.errorCode])
                 clear()
@@ -871,6 +883,7 @@ final class PlaybackCoordinator: ObservableObject {
         } else {
             mark("finish err=\(error?.localizedDescription ?? "nil")\(next ? " next" : "")")
         }
+        error.map(plays.end) ?? plays.end(.ended)
         emit("dobbyNativePlaybackEnded", completed: error == nil, extra: next ? ["next": true] : [:])
         clear()
     }
@@ -906,6 +919,7 @@ final class PlaybackCoordinator: ObservableObject {
 
     private func clear() {
         watchDub(false)
+        plays.end(.closed)   // no other end was told
         // Don't resetPlayer() here: it nils playerLayer, and KSVideoPlayer.updateView
         // then sees playerLayer.url != url and recreates+autoplays the layer (infinite
         // loop on finish). Setting request=nil removes the overlay; SwiftUI's

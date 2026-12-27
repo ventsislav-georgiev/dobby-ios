@@ -237,7 +237,7 @@ enum DiagRecorderCheck {
         let url = URL(string: "http://127.0.0.1:\(server.port)" + DiagReport.reportPath(hex))!
         let gz = try! DiagReport.gzip(Data("report body".utf8))
         var got = -1
-        DiagRecorder.put(gz, to: url, token: "test-token", version: "42", session: session) { got = $0 }
+        DiagReport.put(gz, to: url, token: "test-token", version: "42", session: session) { got = $0 }
         waitFor("put") { got != -1 }
         check(got == 201, "the PUT is answered 201")
         let req = server.last()
@@ -257,7 +257,7 @@ enum DiagRecorderCheck {
         server.location = "http://127.0.0.1:\(server.port)/elsewhere"
         let before = server.count
         got = -1
-        DiagRecorder.put(gz, to: url, token: "test-token", version: "42", session: session) { got = $0 }
+        DiagReport.put(gz, to: url, token: "test-token", version: "42", session: session) { got = $0 }
         waitFor("redirect") { got != -1 }
         Thread.sleep(forTimeInterval: 0.3)
         check(got == 307 && server.count == before + 1, "a redirect is not followed (got \(got), \(server.count - before) requests)")
