@@ -131,7 +131,8 @@ reads = {
                               '    with open(os.path.join(pub, "js", n), encoding="utf-8") as f:']),
     "TVLINKGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
                       ['with open("Dobby/Info.plist", "rb") as f:', 'with open("Dobby/DobbyMac.entitlements", "rb") as f:',
-                       'yml = open("project.yml").read()']),
+                       'yml = open("project.yml").read()',
+                       'if ".liveList(drawn: !launching)" not in open("Dobby/ContentView.swift").read():']),
     "TVLINKMACSIZEPY": ([SW], ['src = strip_swift(open(path).read(), path)'], []),
     "MACSHAREGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
                         ['with open("Dobby/Info.plist", "rb") as f:', 'with open("Dobby/Dobby.entitlements", "rb") as f:']),
@@ -4614,6 +4615,14 @@ xcrun swiftc -o "$OUT11" \
   Dobby/Offline/OfflinePathAnchor.swift Dobby/MacShare/MacShare.swift Tests/TvLinkCheck.swift
 "$OUT11"
 
+# #1088 the live DJ's playlist: the account header, reading the TV's answers, the hide and polling rules, the words,
+# and the calls and the model against a fake TV on loopback.
+OUTLIVE="$(mktemp -d)/live-list-check"
+xcrun swiftc -o "$OUTLIVE" \
+  Dobby/AppConfig.swift Dobby/ServerAddresses.swift Dobby/Web/ApiSchemeHandler.swift Dobby/Playback/PlayerLanguage.swift \
+  Dobby/TvLink/TvLink.swift Dobby/TvLink/LiveList.swift Dobby/TvLink/LiveListModel.swift Tests/LiveListCheck.swift
+"$OUTLIVE"
+
 # #237, the source guard: nothing in Dobby/TvLink shows or logs the address, port, token or code.
 # (1) no print-style call at all; (2) logs only through the one tv-link Logger, each a literal whose
 # only interpolation is an OSStatus; (3) every other string interpolation sits inside TvLink.url,
@@ -4643,8 +4652,9 @@ def fail(msg):
     sys.exit(1)
 
 paths = sorted(glob.glob("Dobby/TvLink/*.swift"))
-if paths != ["Dobby/TvLink/TvLink.swift", "Dobby/TvLink/TvLinkSheet.swift"]:
-    fail("Dobby/TvLink is expected to hold TvLink.swift and TvLinkSheet.swift, found %r; guard the new file too" % paths)
+LIVE = ["Dobby/TvLink/LiveList.swift", "Dobby/TvLink/LiveListModel.swift", "Dobby/TvLink/LiveListView.swift"]
+if paths != LIVE + ["Dobby/TvLink/TvLink.swift", "Dobby/TvLink/TvLinkSheet.swift"]:
+    fail("Dobby/TvLink is expected to hold TvLink.swift, TvLinkSheet.swift and the three LiveList files, found %r; guard the new file too" % paths)
 src = {}
 for path in paths:
     src[path] = strip_swift(open(path).read(), path)
@@ -4702,7 +4712,8 @@ if url_body.count("\\(") != 4:
     fail("TvLink.url must build its URL from exactly four interpolations; got %d" % url_body.count("\\("))
 for path, text in src.items():
     n = text.count("\\(")
-    allowed = len(logs) + url_body.count("\\(") if path.endswith("TvLink.swift") else 0
+    # LiveList.swift: the minutes of a recording, nothing else (#1088).
+    allowed = len(logs) + url_body.count("\\(") if path.endswith("TvLink.swift") else text.count("Recording, about \\(minutes) min") if path == LIVE[0] else 0
     if n != allowed:
         fail("%s has %d string interpolation(s); only the log OSStatus lines and TvLink.url's four may "
              "interpolate (%d allowed): a view or log string carrying a value" % (path, n, allowed))
@@ -4891,6 +4902,46 @@ req_at = sheet.index("guard await AVCaptureDevice.requestAccess(for: .video) els
 if [l.strip() for l in sheet[req_at:].split("\n")[1:7]] != ["#if os(macOS)", mac_c, "#else", ios_c, "#endif", "return"]:
     fail248("a camera denial must set its platform note and return before scanning starts")
 
+# #1088, the live DJ's playlist: its three files log nothing at all (the scans above run over them too), the
+# account, email and token never reach the view or any store, the email becomes only the X-Dobby-Account hash,
+# every view text is L("..."), a song's own words or the model's note, and nothing touches playback on the phone.
+def fail1088(msg):
+    sys.stderr.write("FAIL: %s (#1088)\n" % msg)
+    sys.exit(1)
+
+core, model, panel = (src[p] for p in LIVE)
+for path in LIVE:
+    text = src[path]
+    if re.search(r"(?<![\w.])(log|Logger|DiagRecorder|PlayLog|markSelftest)\b", text):
+        fail1088("%s must log nothing" % path)
+    kept = re.findall(r"UserDefaults|SecItemAdd|SecItemUpdate|FileManager|\.write\(|UIPasteboard|@AppStorage", text)
+    if kept:
+        fail1088("%s must keep nothing on the device: %r" % (path, kept))
+    plays = re.findall(r"AVAudio\w*|AVPlayer\w*|AVFoundation|MediaPlayer|MPNowPlaying\w*|MPRemote\w*|NowPlayingActivity|playback\.(?!bridge\?\.webView)\w+", text)
+    if plays:
+        fail1088("%s must not touch the phone's playback: %r" % (path, plays))
+if re.search(r"email|account|token|\.outside\.(?!page = )|TvLink\b|\bLink\(", panel, re.I):
+    fail1088("LiveListView must not see the account, the token or an address")
+emails = sorted(l.strip() for l in (core + "\n" + model).split("\n") if re.search(r"person\??\.email|email\.", l))
+if len([l for l in emails if "person.email" in l]) != 1 or "let account = LiveList.account(person.email, token: token) else { return nil }" not in emails:
+    fail1088("the email may go only into LiveList.account; got %r" % emails)
+if core.count('setValue(account, forHTTPHeaderField: "X-Dobby-Account")') != 1 or core.count("completionHandler(nil)") != 1:
+    fail1088("the account must go out in X-Dobby-Account only, and a redirect must be refused")
+said = 0
+own = re.compile(r'L\("[^"\\]*"\)|note|text|title|artist|song\.(title|artist)|LiveList\.words\(song\)|LiveList\.clock\(seconds\)')
+for m in re.finditer(views.pattern + r"|(?<![\w.])OSDToast\s*\(", panel):
+    arg = re.sub(r"^message:\s*", "", first_arg(call(panel, m.start())))
+    if arg == "action" or panel[m.start():].startswith("Section") or not arg:
+        continue
+    said += 1
+    if not own.fullmatch(arg):
+        fail1088("LiveListView shows %r: a view text is L(...), a song's own words or the note" % arg)
+if said < 20:
+    fail1088("only %d view text(s) found in LiveListView; the scan is blind" % said)
+if ".liveList(drawn: !launching)" not in open("Dobby/ContentView.swift").read():
+    fail1088("ContentView must carry the live list's entry")
+print("PASS: the live list logs and keeps nothing, sends the email only as the X-Dobby-Account hash, shows only its "
+      "own words and the songs', and does not touch the phone's playback (#1088)")
 print("PASS: Dobby/TvLink logs an OSStatus at most through its one Logger, interpolates a value only "
       "inside TvLink.url, and shows only literals, the TV's DNS-SD name and a literal-only note: no view "
       "or log carries the address, port, token or code (#237)")

@@ -14,6 +14,7 @@ struct ContentView: View {
             if let origin, BundledShell.root != nil {
                 WebContainer(url: origin) { launching = false }
                     .ignoresSafeArea()
+                    .liveList(drawn: !launching) // #1088: the live DJ's playlist, a row under the page
                     .background(Color.black)
                 if launching {
                     LaunchCover().transition(.opacity)
