@@ -81,6 +81,12 @@ enum OnDeviceRouting {
         if bulgarian {
             cacheKey += "-bg"
             params["only"] = bgSource
+            // #1072: a film's original and local titles, when the page sends them.
+            for (key, name) in [("orig_title", query["origTitle"]), ("bg_title", query["bgTitle"])] {
+                guard let name, !name.isEmpty, name.count <= 100,
+                      !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { continue }
+                params[key] = name
+            }
         }
         return .search(cacheKey: cacheKey, params: params, refresh: query["refresh"] == "1")
     }
