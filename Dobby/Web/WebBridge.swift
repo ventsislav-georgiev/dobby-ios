@@ -181,6 +181,8 @@ extension WebBridge: WKScriptMessageHandler {
             }
             PlayerLanguage.set(req.uiLanguage)
             playback.play(req)
+        case "playUnresolved":
+            if mainFrame, let json = payload as? String { playback.plays.unresolved(json) }
         case "playDubPages":
             // #1066: from the app page only, and never beside the native player. What the page itself plays stops.
             guard mainFrame, playback.activeRef == nil, let request = (payload as? String).flatMap(DubPages.Request.init) else {

@@ -253,26 +253,7 @@ final class DiagRecorder {
         guard let config = AppConfig.macUpdateConfig(Bundle.main.infoDictionary ?? [:]),
               let url = DiagReport.reportURL(feed: config.feed, hex: hex) else { return done(0) }
         let vc = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
-        put(gz, to: url, token: config.token, version: vc, session: .shared, done: done)
-    }
-
-    static func put(_ gz: Data, to url: URL, token: String, version: String, session: URLSession,
-                    done: @escaping (Int) -> Void) {
-        let req = DiagReport.putRequest(url: url, token: token, version: version, bodyLength: gz.count)
-        let task = session.uploadTask(with: req, from: gz) { _, response, _ in
-            done((response as? HTTPURLResponse)?.statusCode ?? 0)
-        }
-        task.delegate = NoRedirect.shared
-        task.resume()
-    }
-
-    /// The APK's setInstanceFollowRedirects(false): the token goes to the update host only, never to a redirect.
-    final class NoRedirect: NSObject, URLSessionTaskDelegate {
-        static let shared = NoRedirect()
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(nil)
-        }
+        DiagReport.put(gz, to: url, token: config.token, version: vc, session: .shared, done: done)
     }
 }
 #endif
