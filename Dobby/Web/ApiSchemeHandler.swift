@@ -1330,6 +1330,11 @@ enum SettingsMirrorStore {
          kSecAttrAccount as String: account]
     }
 
+    /// #1088: the store's items without naming one, for LiveList.anyPairing (names only, never a value).
+    static var everyItem: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+    }
+
     private static var baseQuery: [String: Any] { query(account) }
     private static var pendingQuery: [String: Any] { query(pendingAccount) }
 
