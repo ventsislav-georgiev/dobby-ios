@@ -34,6 +34,15 @@ enum OnDeviceRoutingCheck {
               case let .search(fullKey, fullParams, _) = R.fullSearchPlan(full) else { return check(false, "a bg plan") }
         check(fullKey == "tt1-movie" && bgKey == "tt1-movie-bg", "the two searches never share a cache file")
         check(fullParams["only"] == nil && bgParams == fullParams.merging(["only": "bgaudio"]) { $1 }, "only goes with the one source")
+        // #1072: the film's other titles go with that search only; a bad one is left out.
+        func named(_ original: String, _ local: String, bulgarian: Bool = true) -> [String: String] {
+            let query = full.merging(["origTitle": original, "bgTitle": local]) { $1 }
+            guard case let .search(_, params, _) = R.fullSearchPlan(query, bulgarian: bulgarian) else { return [:] }
+            return params
+        }
+        check(named("-Fox", "Лис") == bgParams.merging(["orig_title": "-Fox", "bg_title": "Лис"]) { $1 }, "the other titles go along")
+        check(named("a\nb", String(repeating: "x", count: 101)) == bgParams && named("", "") == bgParams, "a bad title is left out")
+        check(named("Fox", "Лис", bulgarian: false) == fullParams, "a full search does not get them")
         check(R.fullSearchPlan([:], bulgarian: true) == R.fullSearchPlan([:]), "the same 400")
 
         // Rows are the Python entry's [hash, streamJson], passed through untouched.
