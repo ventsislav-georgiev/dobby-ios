@@ -77,22 +77,22 @@ enum LiveListCheck {
     }
 
     static let list = """
-    {"live":true,"now":12,"songs":[
-     {"key":11,"artist":"Old Kettle","title":"First Steam","state":"played"},
-     {"key":12,"artist":"Paper Boats","title":"Low Tide","state":"now"},
-     {"key":13,"artist":"Tin Garden","title":"Rust and Rain","state":"ready"},
-     {"key":14,"artist":"Night Tram","title":"Last Stop","state":"recording","seconds":240},
-     {"key":15,"artist":"Glass Owl","title":"Quiet Hour","state":"planned","seconds":99},
-     {"key":16,"artist":"X","title":"Y","state":"dancing"}]}
+    {"live":true,"now":"12","songs":[
+     {"key":"11","artist":"Old Kettle","title":"First Steam","state":"played"},
+     {"key":"12","artist":"Paper Boats","title":"Low Tide","state":"now"},
+     {"key":"song:track:4cO","artist":"Tin Garden","title":"Rust and Rain","state":"ready"},
+     {"key":"14","artist":"Night Tram","title":"Last Stop","state":"recording","seconds":240},
+     {"key":"15","artist":"Glass Owl","title":"Quiet Hour","state":"planned","seconds":99},
+     {"key":"16","artist":"X","title":"Y","state":"dancing"}]}
     """
 
     static func aListIsReadAsData() async {
         let s = show(list)
-        check(s.current?.key == 12, "the current song is the one now names")
-        check(s.coming.map(\.key) == [13, 14, 15], "the coming ones keep the TV's order")
-        check(s.played.map(\.key) == [11], "the played ones are apart")
+        check(s.current?.key == "12", "the current song is the one now names")
+        check(s.coming.map(\.key) == ["song:track:4cO", "14", "15"], "the coming ones keep the TV's order")
+        check(s.played.map(\.key) == ["11"], "the played ones are apart")
         check(s.songs.count == 5, "an unknown state is ignored")
-        check(s.songs.first { $0.key == 14 }?.seconds == 240 && s.songs.first { $0.key == 15 }?.seconds == nil, "seconds only with recording")
+        check(s.songs.first { $0.key == "14" }?.seconds == 240 && s.songs.first { $0.key == "15" }?.seconds == nil, "seconds only with recording")
         check(show(#"{"live":true,"songs":[]}"#).songs.isEmpty, "an empty live list is still live")
         check(live(#"{"live":false}"#) == .notLive && live("", 404) == .notLive, "live false and 404 are nothing playing")
         check(live("{}", 401) == .forgotten, "401 is a forgotten phone")
@@ -100,14 +100,14 @@ enum LiveListCheck {
     }
 
     static func limitsHold() async {
-        func row(_ k: Int, _ state: String) -> String { #"{"key":\#(k),"artist":"A","title":"T\#(k)","state":"\#(state)"}"# }
+        func row(_ k: Int, _ state: String) -> String { #"{"key":"\#(k)","artist":"A","title":"T\#(k)","state":"\#(state)"}"# }
         let many = (0..<30).map { row($0, "played") } + (30..<60).map { row($0, "ready") }
         let s = show(#"{"live":true,"songs":[\#(many.joined(separator: ","))]}"#)
         check(s.songs.count == 40 && s.coming.count == 30, "at most 40 songs, and the played ones go first")
         let coming = show(#"{"live":true,"songs":[\#((0..<60).map { row($0, "ready") }.joined(separator: ","))]}"#)
-        check(coming.songs.map(\.key) == Array(0..<40), "at most 40 coming songs, the nearest ones")
+        check(coming.songs.map(\.key) == (0..<40).map(String.init), "at most 40 coming songs, the nearest ones")
         let long = String(repeating: "x", count: 500)
-        let cut = LiveList.song(["key": 1, "title": long, "artist": "a\n\u{7}b\u{202E}c", "state": "ready"])
+        let cut = LiveList.song(["key": "1", "title": long, "artist": "a\n\u{7}b\u{202E}c", "state": "ready"])
         check(cut?.title.count == 80, "a title is cut at 80")
         check(cut?.artist == "a  bc", "control and direction characters go")
         let found = (0..<50).map { #"{"ref":"r\#($0)","artist":"A","title":"T","seconds":61}"# }.joined(separator: ",")
@@ -120,8 +120,8 @@ enum LiveListCheck {
         for bad in ["", "[]", "7", "null", "{", #"{"live":"yes"}"#, #"{"live":true}"#, #"{"live":true,"songs":{}}"#] {
             check(live(bad) == .failed, "not a list: \(bad)")
         }
-        let odd = show(#"{"live":true,"now":"12","songs":[7,null,[],{},{"key":true,"title":"T","state":"ready"},{"key":1.5,"title":"T","state":"ready"},{"key":1e300,"title":"T","state":"ready"},{"key":2,"title":3,"state":"ready"},{"key":3,"title":"T","state":4},{"key":4,"title":"T","artist":9,"state":"recording","seconds":1e300}]}"#)
-        check(odd.songs == [.init(key: 4, artist: "", title: "T", state: .recording, seconds: nil)] && odd.now == nil, "only the usable row is left")
+        let odd = show(#"{"live":true,"now":12,"songs":[7,null,[],{},{"key":true,"title":"T","state":"ready"},{"key":1.5,"title":"T","state":"ready"},{"key":7,"title":"T","state":"ready"},{"key":"","title":"T","state":"ready"},{"key":"2","title":3,"state":"ready"},{"key":"3","title":"T","state":4},{"key":"4","title":"T","artist":9,"state":"recording","seconds":1e300}]}"#)
+        check(odd.songs == [.init(key: "4", artist: "", title: "T", state: .recording, seconds: nil)] && odd.now == nil, "only the usable row is left")
         for bad in ["", "[]", "{}", #"{"done":1.5}"#, #"{"done":true}"#, #"{"done":true,"results":7}"#] {
             check(LiveList.search(Data(bad.utf8)) == nil, "not a search state: \(bad)")
         }
@@ -146,7 +146,7 @@ enum LiveListCheck {
 
     static func statesInWords() async {
         func words(_ state: LiveList.State, _ seconds: Int? = nil) -> String {
-            LiveList.words(.init(key: 1, artist: "", title: "T", state: state, seconds: seconds))
+            LiveList.words(.init(key: "1", artist: "", title: "T", state: state, seconds: seconds))
         }
         check(words(.ready) == "Ready" && words(.planned) == "Planned" && words(.recording) == "Recording", "plain states")
         check(words(.recording, 240) == "Recording, about 4 min", "240 s is 4 min, got \(words(.recording, 240))")
@@ -277,28 +277,28 @@ enum LiveListCheck {
                 return http(200, #"{"done":true,"results":[{"ref":"r1","artist":"Moss Choir","title":"Green Bell","seconds":200},{"ref":"r2","artist":"Moss Choir","title":"Grey Bell","seconds":201}]}"#)
             }
             if c.line.hasPrefix("POST /v1/live/add ") {
-                return c.body.contains("r1") ? http(200, #"{"key":20,"artist":"Moss Choir","title":"Green Bell","state":"planned"}"#)
+                return c.body.contains("r1") ? http(200, #"{"key":"20","artist":"Moss Choir","title":"Green Bell","state":"planned"}"#)
                                              : http(409, #"{"why":"no room"}"#)
             }
-            return http(c.body == #"{"key":13}"# ? 200 : 409, #"{"ok":true}"#)
+            return http(c.body == #"{"key":"song:track:4cO"}"# ? 200 : 409, #"{"ok":true}"#)
         }
         let at = await tv.start()
         let m = model(at, Keys()) { signedIn }
         m.start()
         m.tvs = sight
-        await until("the list is shown") { m.show?.current?.key == 12 }
+        await until("the list is shown") { m.show?.current?.key == "12" }
         m.open = true
         m.search("bell")
         await until("the results come") { m.results?.count == 2 && !m.searching }
         let before = tv.calls.count
         m.add(m.results![0]); m.add(m.results![0])
         await until("the row says added") { m.marks["r1"] == .added }
-        check(m.show?.coming.last?.key == 20, "the added song is in the list at once")
+        check(m.show?.coming.last?.key == "20", "the added song is in the list at once")
         m.add(m.results![1])
         await until("a refusal is a line and the row can be tapped again") { m.note == "no room" && m.marks["r2"] == nil }
         m.remove(m.show!.coming[0])
         await until("a removal ends") { m.removing.isEmpty }
-        m.remove(m.show!.coming.first { $0.key == 14 }!)
+        m.remove(m.show!.coming.first { $0.key == "14" }!)
         await until("a refused removal says so") { m.note?.hasPrefix("Too late") == true }
         let adds = tv.calls.dropFirst(before).filter { $0.line.contains("/add") }
         check(adds.count == 2, "a double tap adds once, got \(adds.count)")

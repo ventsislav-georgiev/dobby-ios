@@ -17,18 +17,19 @@ enum LiveList {
     enum State: String { case played, now, ready, planned, recording }
 
     struct Song: Identifiable, Equatable {
-        let key: Int
+        /// The DJ's own text (digits, a name, an address): it goes back as it came.
+        let key: String
         let artist: String
         let title: String
         let state: State
         /// Until a recording is likely ready.
         let seconds: Int?
-        var id: Int { key }
+        var id: String { key }
     }
 
     struct Show: Equatable {
         var songs: [Song] = []
-        var now: Int?
+        var now: String?
 
         var current: Song? { songs.first { $0.key == now } ?? songs.first { $0.state == .now } }
         /// Still to be heard, in the TV's order; exactly these can be removed.
@@ -92,15 +93,15 @@ enum LiveList {
         guard let o = object(body), let on = o["live"] as? Bool else { return .failed }
         guard on else { return .notLive }
         guard let rows = o["songs"] as? [Any] else { return .failed }
-        var seen = Set<Int>()
+        var seen = Set<String>()
         var songs = rows.compactMap(song).filter { seen.insert($0.key).inserted }
         // Over the limit the oldest played songs go first, so a long set never hides what is coming.
         while songs.count > songLimit, let old = songs.firstIndex(where: { $0.state == .played }) { songs.remove(at: old) }
-        return .live(Show(songs: Array(songs.prefix(songLimit)), now: whole(o["now"])))
+        return .live(Show(songs: Array(songs.prefix(songLimit)), now: key(o["now"])))
     }
 
     static func song(_ v: Any?) -> Song? {
-        guard let o = v as? [String: Any], let key = whole(o["key"]),
+        guard let o = v as? [String: Any], let key = key(o["key"]),
               let state = (o["state"] as? String).flatMap(State.init) else { return nil }
         let title = clean(o["title"])
         guard !title.isEmpty else { return nil }
@@ -150,10 +151,10 @@ enum LiveList {
         return String(String(out).trimmingCharacters(in: .whitespaces).prefix(limit))
     }
 
-    /// A whole JSON number, never a bool.
-    private static func whole(_ v: Any?) -> Int? {
-        guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
-        return Int(exactly: n.doubleValue)
+    /// Like a ref: whole or not at all.
+    private static func key(_ v: Any?) -> String? {
+        guard let s = v as? String, !s.isEmpty, s.utf8.count <= 800 else { return nil }
+        return s
     }
 
     private static func length(_ v: Any?) -> Int? {

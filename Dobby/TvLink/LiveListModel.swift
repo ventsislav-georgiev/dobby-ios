@@ -34,7 +34,7 @@ import Network
     @Published private(set) var results: [LiveList.Found]?
     @Published private(set) var searching = false
     @Published private(set) var marks: [String: Mark] = [:]
-    @Published private(set) var removing: Set<Int> = []
+    @Published private(set) var removing: Set<String> = []
     /// The page's interface language, so the texts are drawn again when it changes.
     @Published private(set) var language = ""
 
