@@ -9,9 +9,12 @@ struct DobbyApp: App {
     #else
     /// #709: the menu toggle for sharing finished downloads with TVs (on until turned off).
     @ObservedObject private var share = MacShareHost.shared
+    /// #1099: the menu toggle for drawing music visuals for a TV (on until turned off; it needs the sharing server).
+    @ObservedObject private var visuals = MacVisuals.shared
     /// #464: the DMG build's self-update; a no-op in a build without update settings.
     init() {
         Updater.shared.start()
+        MacShareHost.shared.visuals = MacVisuals.shared
         MacShareHost.shared.start()
         NSWindow.dobbyShowTitlebarInFullScreen()   // #720 (PlayerView.swift)
     }
@@ -47,6 +50,8 @@ struct DobbyApp: App {
             }
             CommandGroup(after: .appSettings) {
                 Toggle("Share Downloads with TVs", isOn: $share.on)
+                Toggle("Draw Music Visuals for TVs", isOn: $visuals.on)
+                    .disabled(!share.on)
             }
         }
         #endif

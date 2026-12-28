@@ -222,6 +222,23 @@
         }
       }
     },
+    "Draw Music Visuals for TVs": {
+      "extractionState": "manual",
+      "localizations": {
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Рисувай музикални визуализации за телевизори"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draw Music Visuals for TVs"
+          }
+        }
+      }
+    },
     "Duration unknown": {
       "extractionState": "manual",
       "localizations": {

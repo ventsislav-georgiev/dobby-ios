@@ -87,6 +87,7 @@ elif [ "$TARGET" = "device" ]; then
 else
   DD=build-mac
   APP="$DD/Build/Products/Release/Dobby.app"
+  scripts/build-projectm-mac.sh  # #1099: Vendor/ProjectM.framework, which the Mac app embeds
   # macOS Release needs explicit modules OFF (prebuilt FFmpeg headers break them).
   xcodebuild -project Dobby.xcodeproj -scheme Dobby -configuration Release \
     -destination 'platform=macOS' -derivedDataPath "$DD" \

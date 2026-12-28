@@ -101,6 +101,8 @@ enum MacShare {
 
     static let listPath = "/v1/share/list"
     static let filePrefix = "/v1/share/file/"
+    /// #1099: an upgrade; answer() says 101 and the server hands the connection to its `visuals` (MacVisuals.swift).
+    static let visualsPath = "/v1/visuals"
 
     /// The whole server, minus the socket: method, key, route, then the file's span.
     static func answer(_ request: Request?, key: String, root: URL) -> Answer {
@@ -121,6 +123,7 @@ enum MacShare {
             return Answer(status: 200, headers: [("Content-Type", "application/json"), ("Content-Length", String(body.count)),
                                                  ("Cache-Control", "no-store")], body: body)
         }
+        if path == visualsPath, request.method == "GET" { return Answer(status: 101) }
         guard path.hasPrefix(filePrefix) else { return Answer(status: 404) }
         let segments = path.dropFirst(filePrefix.count).split(separator: "/", omittingEmptySubsequences: false)
         guard segments.count == 2, let id = segments[0].removingPercentEncoding, let name = segments[1].removingPercentEncoding,
@@ -161,6 +164,7 @@ enum MacShare {
         case 401: return "Unauthorized"
         case 404: return "Not Found"
         case 405: return "Method Not Allowed"
+        case 409: return "Conflict"
         case 416: return "Range Not Satisfiable"
         default: return "Error"
         }
@@ -270,6 +274,13 @@ enum MacShare {
     }
 }
 
+/// #1099: what takes a connection whose request asked for the music visuals, key already checked.
+protocol MacShareVisuals: AnyObject {
+    /// On the server's queue, which the connection runs on. `rest`: bytes that came behind the head.
+    func take(_ connection: NWConnection, _ request: MacShare.Request, _ rest: Data, on queue: DispatchQueue)
+    func stop()
+}
+
 /// The listener. One request per connection; a file body goes out in 4 MiB reads, one send handed to
 /// the connection at a time, the next read once that one is taken. #742: under a network content
 /// filter a second send in flight is reported taken before the reader has it, so a pipelined pump
@@ -293,6 +304,8 @@ final class MacShareServer {
     private var streaming: [ObjectIdentifier: NWConnection] = [:]
     /// On the server's queue once the listener is up: its port, then the DNS-SD name when registered.
     var ready: ((UInt16, String?) -> Void)?
+    /// Set before start(); without one the route is a 404.
+    weak var visuals: MacShareVisuals?
 
     init(root: URL, key: String, advertise: Bool = true, awake: @escaping (Bool) -> Void = MacShareServer.holdAwake) {
         self.root = root
@@ -312,7 +325,9 @@ final class MacShareServer {
     }
 
     func start() throws {
-        let listener = try NWListener(using: .tcp)
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true // #1099: a picture's last bytes do not wait for the TV's acknowledgement
+        let listener = try NWListener(using: NWParameters(tls: nil, tcp: tcp))
         if advertise { listener.service = NWListener.Service(type: MacShare.serviceType) }
         listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
         listener.stateUpdateHandler = { [weak self, weak listener] state in
@@ -339,6 +354,7 @@ final class MacShareServer {
     /// Stops listening and cuts every file body in flight, which ends the awake hold; App Nap may
     /// come back.
     func stop() {
+        visuals?.stop()
         listener?.cancel()
         listener = nil
         if let held = napHold {
@@ -371,7 +387,11 @@ final class MacShareServer {
             if let data { buffer.append(data) }
             if let blank = buffer.range(of: Data("\r\n\r\n".utf8)) {
                 pending.heard = true
-                self.respond(connection, MacShare.answer(MacShare.request(buffer[..<blank.lowerBound]), key: self.key, root: self.root))
+                let request = MacShare.request(buffer[..<blank.lowerBound])
+                let answer = MacShare.answer(request, key: self.key, root: self.root)
+                guard answer.status == 101 else { self.respond(connection, answer); return }
+                guard let request, let visuals = self.visuals else { self.respond(connection, MacShare.Answer(status: 404)); return }
+                visuals.take(connection, request, Data(buffer[blank.upperBound...]), on: self.queue)
             } else if buffer.count > 16384 {
                 pending.heard = true
                 self.respond(connection, MacShare.Answer(status: 400))
@@ -455,6 +475,8 @@ final class MacShareHost: ObservableObject {
     @Published var on: Bool {
         didSet { UserDefaults.standard.set(on, forKey: MacShare.onKey); apply() }
     }
+    /// #1099: set once at launch, before start().
+    weak var visuals: MacShareVisuals?
     private var server: MacShareServer?
     private var share: (port: UInt16, service: String?)?
     private let browser = TvLinkBrowser()
@@ -483,6 +505,7 @@ final class MacShareHost: ObservableObject {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         guard let key = MacShare.newKey() else { MacShare.log.error("mac share key unavailable"); return }
         let server = MacShareServer(root: docs.appendingPathComponent("Offline", isDirectory: true), key: key)
+        server.visuals = visuals
         server.ready = { [weak self, weak server] port, service in
             DispatchQueue.main.async {
                 guard let self, let server, self.server === server else { return }

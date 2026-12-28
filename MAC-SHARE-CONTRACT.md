@@ -138,6 +138,52 @@ A connection that sends no complete head within 10 s is closed.
   position. A lid close or a manual sleep is not prevented.
 - Turning sharing off stops the server, cuts streams in flight and removes the advertisement.
 
+## Music visuals (#1099, version 1)
+
+The Mac draws the visuals of a TV's Music screen with projectM and sends them as video: the TV asks, the Mac answers.
+One more route of the same server, `Dobby/MacShare/MacVisuals.swift` and `VisualsDrawer.mm`; checks in
+`Tests/MacVisualsCheck.swift`. The TV never waits for it: it draws by itself until the Mac's pictures are steady.
+
+Request: `GET /v1/visuals` with `X-Dobby-Share: <key>`, `Connection: Upgrade`, `Upgrade: dobby-visuals` and
+`X-Visuals: v=1;w=2560;h=1440;fps=60;codecs=hevc,h264` (the largest size and the codecs the TV takes, best first).
+
+| answer | meaning |
+|---|---|
+| `101`, `X-Visuals: v=1;w=..;h=..;fps=..;codec=hevc\|h264` | what will be sent: at most 2560x1440 at 60/s, the TV's own shape |
+| `400` | no upgrade, or an `X-Visuals` that is no offer |
+| `401` | missing or wrong key, as on every route |
+| `404` | a Mac app without visuals |
+| `409`, body `{"why":"busy"\|"battery"\|"off"\|"cannot"}` | another TV has them; the Mac runs on its battery; the menu switch "Draw Music Visuals for TVs" is off; this Mac cannot draw or encode it, or does not know the version. The TV draws itself and asks again after 60 s |
+
+After the `101` both sides send messages: type (1 byte), length (4 bytes, big endian), payload. Numbers are big endian.
+Unknown types are skipped. A payload over 8 MB, or one that does not fit its type, ends the connection.
+
+TV to Mac:
+
+| type | payload |
+|---|---|
+| 1 texture | name length (1), name (UTF-8, a plain picture file name), bytes. All textures once, right after the `101`. One with a path part, of another kind, that is no picture, or over 4096 pixels a side is left out |
+| 2 effect | id (4), seconds of blend as float (4, 0 to 30), effect text (UTF-8, at most 1 MB). Loaded in the background, shown when ready |
+| 3 levels | seq (4), the TV's clock in ns (8), 32 loudness bytes. Once per refresh; each asks for one picture. Never sound, nothing about the song |
+| 4 key | begin again with a key picture |
+| 5 late | the TV's p95 from levels to picture in ms (2), every 2 s |
+
+Mac to TV:
+
+| type | payload |
+|---|---|
+| 129 picture | seq of the levels it answers (4), id of its effect (4; during a blend the new one), flags (1; bit 0: key picture), length of the decoder's settings (2), settings, picture (both Annex B) |
+| 130 effect | id (4), ok (1). `0`: it does not load, the shown one stays. An effect replaced by a newer one before its turn gets no answer |
+
+- No picture comes before the first effect is ready. Levels that find the Mac still drawing are answered by the next
+  picture only; with more than 50 ms of pictures not yet taken by the TV a picture is left out before it is encoded.
+- A newer effect ends a blend still running. The flash limiter works on the finished picture, before the encoder.
+- Bitrate: 40 Mbit/s, down to 8 by thirds while p95 is over 150 ms or pictures are left out, up again at 135 ms or less.
+- The Mac ends the session when the TV closes, after 3 s without a byte, on its battery, and when the switch or sharing
+  is turned off; the context, the encoder, the textures and the awake hold are gone within a second. While it draws the
+  Mac does not idle-sleep; its display may.
+- Neither side logs host, port, key or effect texts.
+
 ## Not in this version
 
 - **Playback while still downloading.** Downloads run as a background `URLSessionDownloadTask`,

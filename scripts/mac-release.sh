@@ -92,6 +92,7 @@ echo "mac-release: build $BUILD ($MARKETING), $([ "$UNSIGNED" = 1 ] && echo unsi
 
 (cd "$REPO" && "$XCODEGEN" generate --quiet)
 "$REPO/scripts/fetch-core-package.sh"  # #637: the core package the targets link
+"$REPO/scripts/build-projectm-mac.sh"  # #1099: Vendor/ProjectM.framework, embedded and signed with the app
 # macOS Release needs explicit modules off (prebuilt FFmpeg headers break them), as install.sh.
 COMMON=(-project "$REPO/Dobby.xcodeproj" -scheme Dobby -configuration Release
   -destination 'generic/platform=macOS' -derivedDataPath "$DD/DD"
@@ -137,6 +138,7 @@ ED_PUB="$(plist SUPublicEDKey)"
 [ -n "$ED_PUB" ] || die "no SUPublicEDKey in the app: commit the Sparkle public key as DOBBY_SPARKLE_ED_KEY in project.yml"
 [ -s "$APP/Contents/Resources/Shell/index.html" ] || die "no bundled app shell (Shell/index.html): check the ../dobby checkout"
 [ "$(/usr/bin/lipo -archs "$APP/Contents/MacOS/Dobby")" = "x86_64 arm64" ] || die "Dobby is not universal (x86_64 arm64)"
+[ "$(/usr/bin/lipo -archs "$APP/Contents/Frameworks/ProjectM.framework/ProjectM")" = "x86_64 arm64" ] || die "ProjectM.framework is missing or not universal"  # #1099
 /usr/bin/codesign --verify --deep --strict "$APP" || die "codesign --verify failed on the app"
 if [ "$UNSIGNED" = 0 ]; then
   SIG="$(/usr/bin/codesign -dvv "$APP" 2>&1)"
