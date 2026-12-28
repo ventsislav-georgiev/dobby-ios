@@ -18,6 +18,7 @@
 #include <thread>
 #include "VisualsHear.h"
 #include "VisualsLimiter.h"
+#include "VisualsWords.h"
 
 namespace {
 int64_t ns() { return (int64_t) clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
@@ -104,6 +105,11 @@ struct Engine {
         projectm_set_preset_switch_failed_event_callback(pm, [](const char *, const char *, void *me) { ((Engine *) me)->refused = true; }, this);
     }
     void draw(const Hear &h) { projectm_set_frame_time(pm, (double) (ns() - began) / 1e9); projectm_pcm_add_float(pm, h.out, HEARD, PROJECTM_MONO); projectm_opengl_render_frame_fbo(pm, fbo); }
+    /// Into the picture the effect goes on from: it carries it away. `ink` is multiplied by its alpha.
+    void burn(GLuint ink) {
+        glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glViewport(0, 0, w, h);
+        projectm_opengl_burn_texture(pm, ink, 0, 0, w, h); glDisable(GL_BLEND);
+    }
     /// On the loading thread. The text goes into projectM as text only, never as a file name. The effect then runs aside for
     /// AHEAD pictures of the music that plays, as many start from black; heard gives the levels, or false to stop.
     template <class Heard> bool load(const std::string &text, uint32_t effect, Heard heard) {
@@ -128,14 +134,15 @@ struct Engine {
 
 @implementation VisualsDrawer {
     int _w, _h, _fps; BOOL _hevc; std::atomic<int> _bits;
-    CGLContextObj _ctx; Engine _engine[2]; std::unique_ptr<Limiter> _limit; std::unique_ptr<Planes> _planes; std::unique_ptr<Mix> _mix;
-    VTCompressionSessionRef _encoder; dispatch_queue_t _line; std::atomic<int> _encoding; std::atomic<long> _leftOut;
+    CGLContextObj _ctx; Engine _engine[2]; std::unique_ptr<Limiter> _limit; std::unique_ptr<Planes> _planes; std::unique_ptr<Mix> _mix; std::unique_ptr<Words> _words;
+    VTCompressionSessionRef _encoder; dispatch_queue_t _line, _writing; std::atomic<int> _encoding; std::atomic<long> _leftOut;
     std::thread _draw, _loader; BOOL _closed;
     // under _m
     std::mutex _m; std::condition_variable _news, _work;
     bool _closing, _key, _fresh; uint32_t _seq; NSInteger _unsent; uint8_t _levels[BANDS]; float _pulse;
     struct Wanted { std::string text; uint32_t id; float blend; }; std::optional<Wanted> _next;
     bool _free, _ready; float _blend; // the engine aside may be loaded; it is loaded and waits to be shown
+    std::optional<std::string> _text; std::optional<std::vector<unsigned char>> _written; // the newest line: as it came, and as a picture (empty: none)
     int _on; // the engine shown: changed by the drawing thread under _m, and only while _ready
 }
 
@@ -144,6 +151,7 @@ struct Engine {
     _w = width; _h = height; _fps = fps; _hevc = hevc; _bits = bitrate; _key = true; _free = true;
     // the low latency encoder keeps its caller waiting, so it has a queue of its own
     _line = dispatch_queue_create("visuals-encode", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+    _writing = dispatch_queue_create("visuals-words", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
     CGLContextObj before = CGLGetCurrentContext(); CGLPixelFormatObj pix = nullptr; BOOL ok = NO;
     try {
         if (![self openEncoder]) broken("encoder");
@@ -152,7 +160,7 @@ struct Engine {
         GLint n = 0;
         if (CGLChoosePixelFormat(want, &pix, &n) || !pix || CGLCreateContext(pix, nullptr, &_ctx)) broken("GL");
         CGLSetCurrentContext(_ctx);
-        _limit = std::make_unique<Limiter>(_w, _h, _fps); _planes = std::make_unique<Planes>(_w, _h, _ctx); _mix = std::make_unique<Mix>(_w, _h);
+        _limit = std::make_unique<Limiter>(_w, _h, _fps); _planes = std::make_unique<Planes>(_w, _h, _ctx); _mix = std::make_unique<Mix>(_w, _h); _words = std::make_unique<Words>(_w, _h);
         for (Engine &e : _engine) e.open(pix, _ctx, _w, _h, _fps, folder.fileSystemRepresentation);
         ok = YES;
     } catch (...) { }
@@ -172,7 +180,7 @@ struct Engine {
     { std::lock_guard<std::mutex> l(_m); _closing = true; _news.notify_all(); _work.notify_all(); }
     if (_draw.joinable()) _draw.join();
     if (_loader.joinable()) _loader.join();
-    dispatch_sync(_line, ^{ });
+    dispatch_sync(_line, ^{ }); dispatch_sync(_writing, ^{ });
     if (_encoder) { VTCompressionSessionCompleteFrames(_encoder, kCMTimeInvalid); VTCompressionSessionInvalidate(_encoder); CFRelease(_encoder); _encoder = nullptr; }
     CGLContextObj before = CGLGetCurrentContext();
     for (Engine &e : _engine) e.close();
@@ -197,6 +205,17 @@ struct Engine {
 - (void)wantKey { std::lock_guard<std::mutex> l(_m); _key = true; }
 
 - (void)pulse:(float)hard { std::lock_guard<std::mutex> l(_m); _pulse = hard; }
+
+- (void)words:(NSString *)line {
+    { std::lock_guard<std::mutex> l(_m); _text = std::string(line.UTF8String ?: ""); }
+    __unsafe_unretained VisualsDrawer *me = self; // close waits for the queue
+    dispatch_async(_writing, ^{
+        std::string text;
+        { std::lock_guard<std::mutex> l(me->_m); if (!me->_text || me->_closing) return; text = std::move(*me->_text); me->_text.reset(); }
+        auto px = Words::written(text, me->_w, me->_h);
+        std::lock_guard<std::mutex> l(me->_m); me->_written = std::move(px);
+    });
+}
 
 - (void)setBitrate:(int)bitrate {
     if (_bits.exchange(bitrate) == bitrate || !_encoder) return;
@@ -232,10 +251,10 @@ struct Engine {
 
 - (void)drawing {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-    Hear hear; bool any = false, blending = false; int64_t last = ns(), blendFrom = 0; float blend = 0; int64_t count = 0;
+    Hear hear; bool any = false, blending = false; const int64_t began = ns(); int64_t last = began, blendFrom = 0; float blend = 0; int64_t count = 0;
     try {
         for (;;) @autoreleasepool {
-            uint8_t lv[BANDS]; uint32_t seq; bool key; int on; float pulse;
+            uint8_t lv[BANDS]; uint32_t seq; bool key; int on; float pulse; std::optional<std::vector<unsigned char>> line;
             {
                 std::unique_lock<std::mutex> l(_m); _news.wait(l, [&] { return _closing || _fresh; });
                 if (_closing) break;
@@ -246,7 +265,7 @@ struct Engine {
                 if (!any) continue;
                 if (_unsent > _bits / 8 / 20) { _leftOut++; continue; }
                 if (_encoding >= 3) continue;
-                key = _key; _key = false; on = _on;
+                key = _key; _key = false; on = _on; line.swap(_written);
             }
             const int64_t now = ns(); hear.make(lv, (double) (now - last) / 1e9); last = now;
             CVPixelBufferRef px = nullptr;
@@ -257,7 +276,13 @@ struct Engine {
                 CGLSetCurrentContext(_ctx);
                 GLuint tex = _engine[on].tex;
                 if (blending) { const float k = fminf(1, (float) ((now - blendFrom) / 1e9 / blend)); tex = _mix->run(_engine[on ^ 1].tex, tex, k * k * (3 - 2 * k)); }
-                _limit->run(tex); _planes->run(_limit->hist[_limit->cur], pulse, px); glFinish();
+                _limit->run(tex);
+                const double t = (now - began) / 1e9; bool burn = false; GLuint done = _limit->hist[_limit->cur];
+                if (line) _words->say(*line, t);
+                // over the limited picture, so that they stay readable; with words the beat is already in it
+                if (const GLuint worded = _words->run(done, tex, t, pulse, burn)) { done = worded; pulse = 0; }
+                _planes->run(done, pulse, px); glFinish();
+                if (burn) { CGLSetCurrentContext(_engine[on].ctx); _engine[on].burn(_words->ink); glFlush(); CGLSetCurrentContext(_ctx); }
             } catch (...) { CVPixelBufferRelease(px); throw; }
             [self encode:px at:CMTimeMake(count++, _fps) seq:seq effect:_engine[on].id key:key];
         }

@@ -29,6 +29,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)wantKey;
 /// How hard the beat hits in the next picture, 0 to 1: it comes a little nearer and brighter.
 - (void)pulse:(float)hard;
+/// #1109: the line sung from now on, over the picture; the one before comes apart into the effect. Empty: none.
+- (void)words:(NSString *)line;
 - (void)setBitrate:(int)bitrate;
 /// Pictures left out because the TV had not taken the ones before.
 @property (readonly) NSInteger leftOut;

@@ -137,7 +137,7 @@ reads = {
     "MACSHAREGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
                         ['with open("Dobby/Info.plist", "rb") as f:', 'with open("Dobby/Dobby.entitlements", "rb") as f:',
                          'drawer = open("Dobby/MacShare/VisualsDrawer.mm").read()', 'yml = open("project.yml").read()',
-                         'drawn = drawer + open("Dobby/MacShare/VisualsLimiter.h").read() + open("Dobby/MacShare/VisualsHear.h").read()']),
+                         'drawn = drawer + "".join(open("Dobby/MacShare/Visuals%s.h" % n).read() for n in ("Drawer", "Limiter", "Hear", "Words"))']),
     "DECODERESETPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "RENDERPROBEGATEPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "DISPLAYLINKRATEPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
@@ -5078,8 +5078,12 @@ xcrun swiftc -o "$OUTVIS/mac-visuals-check" -import-objc-header Dobby/MacShare/V
   Dobby/AppConfig.swift Dobby/ServerAddresses.swift Dobby/Web/ApiSchemeHandler.swift Dobby/TvLink/TvLink.swift \
   Dobby/Offline/OfflinePathAnchor.swift Dobby/MacShare/MacShare.swift Dobby/MacShare/MacVisuals.swift \
   Tests/MacVisualsCheck.swift "$OUTVIS/drawer.o" -FVendor -framework ProjectM -framework OpenGL -framework VideoToolbox \
-  -framework CoreMedia -framework CoreVideo -framework IOSurface -lc++ -Xlinker -rpath -Xlinker "$PWD/Vendor"
+  -framework CoreMedia -framework CoreVideo -framework CoreText -framework IOSurface -lc++ -Xlinker -rpath -Xlinker "$PWD/Vendor"
 "$OUTVIS/mac-visuals-check"
+# #1109 the line over them: when it begins, comes apart, is burnt and is gone
+xcrun clang++ -std=gnu++17 -O2 -mmacosx-version-min=14.0 Tests/VisualsWordsCheck.mm -o "$OUTVIS/words-check" -framework OpenGL \
+  -framework CoreText -framework CoreGraphics -framework CoreFoundation
+"$OUTVIS/words-check"
 
 # #709, the source guard, TvLink's rule for the share: nothing in Dobby/MacShare logs or shows an
 # address, port, share key or token. (1) the folder holds MacShare.swift and #1099's MacVisuals.swift only; (2) the whole file
@@ -5254,10 +5258,18 @@ if vbody[0] != "#if os(macOS)" or vbody[-1] != "#endif" or sum(l.startswith("#if
 if re.search(r"Logger|(?<![\w.])(NSLog|print|debugPrint|dump|os_log|fputs)\s*\(", visuals) or "\\(" in visuals or "x-dobby-share" in visuals.lower():
     fail1099("MacVisuals.swift logs nothing, builds no text by interpolation and never reads the key")
 drawer = open("Dobby/MacShare/VisualsDrawer.mm").read()
-drawn = drawer + open("Dobby/MacShare/VisualsLimiter.h").read() + open("Dobby/MacShare/VisualsHear.h").read()
+drawn = drawer + "".join(open("Dobby/MacShare/Visuals%s.h" % n).read() for n in ("Drawer", "Limiter", "Hear", "Words"))
+parts = {n.split("/")[-1] for n in glob.glob("Dobby/MacShare/Visuals*")}
+if parts != {"VisualsDrawer.mm", "VisualsDrawer.h", "VisualsLimiter.h", "VisualsHear.h", "VisualsWords.h"}:
+    fail1099("a new part of the drawer is read by these checks too: %s" % sorted(parts))
 yml = open("project.yml").read()
-if re.search(r"NSLog|printf|os_log|std::cerr|exit\(", drawn):
+if re.search(r"NSLog|printf|os_log|std::(cerr|cout|clog)|exit\(|\b(syslog|perror|f?puts|fwrite|fopen)\(", drawn):
     fail1099("the drawer logs nothing and never ends the app")
+# #1109: the words sung are never logged or stored: they reach the drawer and nothing else
+if re.search(r"ofstream|writeTo|NSUserDefaults|NSFileManager|NSException", drawn) \
+        or re.findall(r".*\.words.*", visuals) != ["            return .words(String(String.UnicodeScalarView(line.unicodeScalars.filter { $0.properties.generalCategory != .control })).trimmingCharacters(in: .whitespaces))",
+                                                   "        case .words(let line): drawer.words(line)"]:
+    fail1099("words are never logged or stored")
 # an effect loaded into a projectM that already drew one, with the clock back at 0, no longer hears how loud the music is
 loads = drawer[drawer.index("bool load(const std::string &text"):]
 if not 0 < loads.find("make();") < loads.find("projectm_load_preset_data(") or "projectm_destroy(pm)" not in drawer[drawer.index("void make()"):drawer.index("bool load(const std::string &text")]:

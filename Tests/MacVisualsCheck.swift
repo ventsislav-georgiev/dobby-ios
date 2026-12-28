@@ -15,6 +15,7 @@ enum MacVisualsCheck {
             ("theOfferIsReadAndBroughtDown", theOfferIsReadAndBroughtDown),
             ("messagesAreCutFromTheBytes", messagesAreCutFromTheBytes),
             ("badSizesEndTheConnection", badSizesEndTheConnection),
+            ("wordsAreOneLineOfText", wordsAreOneLineOfText),
             ("texturesHavePlainNames", texturesHavePlainNames),
             ("theBitrateFollowsTheWay", theBitrateFollowsTheWay),
             ("refusals", refusals),
@@ -53,7 +54,7 @@ enum MacVisualsCheck {
         func offer(_ s: String?) -> VisualsWire.Offer? { if case .offer(let o) = VisualsWire.asked(s) { return o } else { return nil } }
         let full = offer("v=1;w=2560;h=1440;fps=60;codecs=hevc,h264")
         check(full == VisualsWire.Offer(width: 2560, height: 1440, fps: 60, codecs: ["hevc", "h264"]), "the contract's own offer")
-        check(full?.answer("hevc") == "v=1;w=2560;h=1440;fps=60;codec=hevc", "the answer's words")
+        check(full?.answer("hevc") == "v=1;w=2560;h=1440;fps=60;codec=hevc;words=1", "the answer's words")
         check(offer("v=1;w=3840;h=2160;fps=120;codecs=h264") == VisualsWire.Offer(width: 2560, height: 1440, fps: 60, codecs: ["h264"]), "4K is brought down to 1440")
         check(offer("v=1;w=1920;h=1080;fps=50;codecs=vp9,hevc") == VisualsWire.Offer(width: 1920, height: 1080, fps: 50, codecs: ["hevc"]), "a smaller TV gets its size")
         check(VisualsWire.asked("v=2;w=1920") == .otherVersion, "another version")
@@ -90,6 +91,25 @@ enum MacVisualsCheck {
                             ("a blend without end", effect(1, "x", blend: .infinity)), ("an effect over 1 MB", framed(2, Data(count: 8 + 1 << 20 + 1))), ("an empty texture", framed(1, Data())),
                             ("a name longer than its message", framed(1, Data([200, 65, 66]))), ("a name of nothing", framed(1, Data([0, 65]))), ("a name that is no text", framed(1, Data([2, 0xff, 0xfe, 1])))] {
             check(throwsOn(bad), what)
+        }
+    }
+
+    /// #1109: what is no line of text is left out and the message behind it is still read.
+    static func wordsAreOneLineOfText() {
+        func read(_ payload: Data) -> [VisualsWire.Message] {
+            var r = VisualsWire.Reader(), got: [VisualsWire.Message] = []
+            r.feed(framed(7, payload) + framed(4, Data()))
+            while let m = try? r.next() { got.append(m) }
+            return got
+        }
+        func words(_ s: String) -> [VisualsWire.Message] { read(Data(s.utf8)) }
+        check(words("Една réka of 纸 boats") == [.words("Една réka of 纸 boats"), .key], "a line as it is")
+        check(words("") == [.words(""), .key] && words(" \t ") == [.words(""), .key], "nothing, or only spaces: none")
+        check(words("pa\u{0}per\u{7f} b\u{1b}oats") == [.words("paper boats"), .key], "control characters are dropped")
+        check(words(String(repeating: "é", count: 250)) == [.words(String(repeating: "é", count: 250)), .key], "500 bytes are taken")
+        for (what, bad) in [("501 bytes", Data(repeating: 65, count: 501)), ("no UTF-8", Data([65, 0xff, 0xfe])), ("cut in a letter", Data([65, 0xc3])),
+                            ("two lines", Data("a\nb".utf8)), ("two lines of another kind", Data("a\u{2028}b".utf8)), ("a line with its end", Data("a\r\n".utf8))] {
+            check(read(bad) == [.key], "left out, and the connection goes on: " + what)
         }
     }
 
@@ -251,7 +271,7 @@ enum MacVisualsCheck {
 
         let tv = ask(port)
         let head = tv.head()
-        check(head.hasPrefix("HTTP/1.1 101 ") && head.contains("\r\nUpgrade: dobby-visuals\r\n") && head.contains("\r\nX-Visuals: v=1;w=1280;h=720;fps=60;codec=hevc\r\n"), "the 101 says what will be sent")
+        check(head.hasPrefix("HTTP/1.1 101 ") && head.contains("\r\nUpgrade: dobby-visuals\r\n") && head.contains("\r\nX-Visuals: v=1;w=1280;h=720;fps=60;codec=hevc;words=1\r\n"), "the 101 says what will be sent")
         let second = ask(port)
         check(second.head().contains(" 409 ") && second.message() == nil && String(decoding: second.buffer, as: UTF8.self) == "{\"why\":\"busy\"}", "a second TV is told busy")
         second.hangUp()
@@ -264,6 +284,10 @@ enum MacVisualsCheck {
         until(tv, "then small ones") { type, body in type == 129 && body[8] == 0 }
         tv.say(framed(4, Data()))
         until(tv, "a key picture on request", shows(1, key: true))
+        tv.say(framed(7, Data("paper boats".utf8)))
+        until(tv, "pictures go on with words", shows(1))
+        tv.say(framed(7, Data([0xff])) + framed(7, Data("over the hill".utf8)) + framed(7, Data()))
+        until(tv, "and without them again", shows(1))
         tv.say(effect(2, broken))
         until(tv, "an effect that does not load is told") { type, body in check(type != 129 || body[7] == 1, "the shown effect stays"); return type == 130 && body == Data([0, 0, 0, 2, 0]) }
         tv.say(effect(3, withTexture, blend: 0.3))
@@ -302,7 +326,7 @@ enum MacVisualsCheck {
         for i in 0..<10 {
             let one = i == 0 ? ask(port, offer: "v=1;w=1920;h=1080;fps=50;codecs=h264") : ask(port)
             let head = one.head()
-            check(head.contains(" 101 ") && (i > 0 || head.contains("w=1920;h=1080;fps=50;codec=h264\r\n")), "session " + String(i))
+            check(head.contains(" 101 ") && (i > 0 || head.contains("w=1920;h=1080;fps=50;codec=h264;words=1\r\n")), "session " + String(i))
             one.say(effect(1, small))
             until(one, "a picture in session " + String(i), shows(1))
             if i % 2 == 0 { one.hangUp(); freed("session " + String(i)) } else { visuals.stop(); check(one.ends(), "stop() ends the connection"); one.hangUp(); freed("stopped session") }
