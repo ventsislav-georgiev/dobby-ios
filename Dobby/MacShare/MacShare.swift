@@ -1,6 +1,7 @@
 #if os(macOS)
 import Combine
 import Foundation
+import IOKit.ps
 import Network
 import os
 import Security
@@ -101,6 +102,10 @@ enum MacShare {
 
     static let listPath = "/v1/share/list"
     static let filePrefix = "/v1/share/file/"
+    /// #1099: an upgrade; answer() says 101 and the server hands the connection to its `visuals` (MacVisuals.swift).
+    static let visualsPath = "/v1/visuals"
+    /// #1112: the same for the sound of the Mac's music (MacSound.swift).
+    static let soundPath = "/v1/sound"
 
     /// The whole server, minus the socket: method, key, route, then the file's span.
     static func answer(_ request: Request?, key: String, root: URL) -> Answer {
@@ -121,6 +126,7 @@ enum MacShare {
             return Answer(status: 200, headers: [("Content-Type", "application/json"), ("Content-Length", String(body.count)),
                                                  ("Cache-Control", "no-store")], body: body)
         }
+        if path == visualsPath || path == soundPath, request.method == "GET" { return Answer(status: 101) }
         guard path.hasPrefix(filePrefix) else { return Answer(status: 404) }
         let segments = path.dropFirst(filePrefix.count).split(separator: "/", omittingEmptySubsequences: false)
         guard segments.count == 2, let id = segments[0].removingPercentEncoding, let name = segments[1].removingPercentEncoding,
@@ -161,6 +167,7 @@ enum MacShare {
         case 401: return "Unauthorized"
         case 404: return "Not Found"
         case 405: return "Method Not Allowed"
+        case 409: return "Conflict"
         case 416: return "Range Not Satisfiable"
         default: return "Error"
         }
@@ -270,6 +277,59 @@ enum MacShare {
     }
 }
 
+/// #1099, #1112: what the visuals and the sound share: the question for an upgrade, the refusal, the battery.
+extension MacShare {
+    static func upgrades(_ request: Request, to name: String) -> Bool {
+        request.headers["upgrade"]?.lowercased() == name && request.headers["connection"]?.lowercased().contains("upgrade") == true
+    }
+
+    static func refuse(_ connection: NWConnection, _ status: Int, _ why: String? = nil) {
+        var answer = Answer(status: status)
+        if let why {
+            answer.body = Data(("{\"why\":\"" + why + "\"}").utf8)
+            answer.headers = [("Content-Type", "application/json")]
+        }
+        connection.send(content: head(answer) + answer.body, contentContext: .finalMessage, isComplete: true,
+                        completion: .contentProcessed { _ in connection.cancel() })
+    }
+
+    static func onBattery() -> Bool {
+        let source = IOPSCopyPowerSourcesInfo().map { $0.takeRetainedValue() }
+        let kind = source.flatMap { IOPSGetProvidingPowerSourceType($0) }.map { $0.takeUnretainedValue() as String }
+        return kind == kIOPMBatteryPowerKey
+    }
+}
+
+/// Cuts the bytes of an upgraded connection into messages: type (1), length (4, big endian), payload.
+struct MacShareFrames {
+    struct TooLarge: Error {}
+    let largest: Int
+    private var buffer = Data()
+
+    init(largest: Int) { self.largest = largest }
+
+    mutating func feed(_ data: Data) { buffer.append(data) }
+
+    /// The next whole message; nil until more bytes are there. A payload over the largest throws before it has come.
+    mutating func next() throws -> (UInt8, Data)? {
+        guard buffer.count >= 5 else { return nil }
+        let start = buffer.startIndex
+        let type = buffer[start], length = Int(buffer[start + 1..<start + 5].reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
+        guard length <= largest else { throw TooLarge() }
+        guard buffer.count >= 5 + length else { return nil }
+        let payload = Data(buffer[start + 5..<start + 5 + length])
+        buffer = buffer.count == 5 + length ? Data() : Data(buffer[(start + 5 + length)...])
+        return (type, payload)
+    }
+}
+
+/// #1099: what takes a connection whose request asked for an upgrade, key already checked.
+protocol MacShareUpgrade: AnyObject {
+    /// On the server's queue, which the connection runs on. `rest`: bytes that came behind the head.
+    func take(_ connection: NWConnection, _ request: MacShare.Request, _ rest: Data, on queue: DispatchQueue)
+    func stop()
+}
+
 /// The listener. One request per connection; a file body goes out in 4 MiB reads, one send handed to
 /// the connection at a time, the next read once that one is taken. #742: under a network content
 /// filter a second send in flight is reported taken before the reader has it, so a pipelined pump
@@ -293,6 +353,10 @@ final class MacShareServer {
     private var streaming: [ObjectIdentifier: NWConnection] = [:]
     /// On the server's queue once the listener is up: its port, then the DNS-SD name when registered.
     var ready: ((UInt16, String?) -> Void)?
+    /// Set before start(); without one the route is a 404.
+    weak var visuals: MacShareUpgrade?
+    /// #1112
+    weak var sound: MacShareUpgrade?
 
     init(root: URL, key: String, advertise: Bool = true, awake: @escaping (Bool) -> Void = MacShareServer.holdAwake) {
         self.root = root
@@ -312,7 +376,9 @@ final class MacShareServer {
     }
 
     func start() throws {
-        let listener = try NWListener(using: .tcp)
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true // #1099: a picture's last bytes do not wait for the TV's acknowledgement
+        let listener = try NWListener(using: NWParameters(tls: nil, tcp: tcp))
         if advertise { listener.service = NWListener.Service(type: MacShare.serviceType) }
         listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
         listener.stateUpdateHandler = { [weak self, weak listener] state in
@@ -339,6 +405,8 @@ final class MacShareServer {
     /// Stops listening and cuts every file body in flight, which ends the awake hold; App Nap may
     /// come back.
     func stop() {
+        visuals?.stop()
+        sound?.stop()
         listener?.cancel()
         listener = nil
         if let held = napHold {
@@ -371,7 +439,11 @@ final class MacShareServer {
             if let data { buffer.append(data) }
             if let blank = buffer.range(of: Data("\r\n\r\n".utf8)) {
                 pending.heard = true
-                self.respond(connection, MacShare.answer(MacShare.request(buffer[..<blank.lowerBound]), key: self.key, root: self.root))
+                let request = MacShare.request(buffer[..<blank.lowerBound])
+                let answer = MacShare.answer(request, key: self.key, root: self.root)
+                guard answer.status == 101 else { self.respond(connection, answer); return }
+                guard let request, let taker = request.target.hasPrefix(MacShare.soundPath) ? self.sound : self.visuals else { self.respond(connection, MacShare.Answer(status: 404)); return }
+                taker.take(connection, request, Data(buffer[blank.upperBound...]), on: self.queue)
             } else if buffer.count > 16384 {
                 pending.heard = true
                 self.respond(connection, MacShare.Answer(status: 400))
@@ -455,6 +527,10 @@ final class MacShareHost: ObservableObject {
     @Published var on: Bool {
         didSet { UserDefaults.standard.set(on, forKey: MacShare.onKey); apply() }
     }
+    /// #1099: set once at launch, before start().
+    weak var visuals: MacShareUpgrade?
+    /// #1112
+    weak var sound: MacShareUpgrade?
     private var server: MacShareServer?
     private var share: (port: UInt16, service: String?)?
     private let browser = TvLinkBrowser()
@@ -483,6 +559,8 @@ final class MacShareHost: ObservableObject {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         guard let key = MacShare.newKey() else { MacShare.log.error("mac share key unavailable"); return }
         let server = MacShareServer(root: docs.appendingPathComponent("Offline", isDirectory: true), key: key)
+        server.visuals = visuals
+        server.sound = sound
         server.ready = { [weak self, weak server] port, service in
             DispatchQueue.main.async {
                 guard let self, let server, self.server === server else { return }

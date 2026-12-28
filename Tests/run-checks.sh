@@ -135,7 +135,10 @@ reads = {
                        'if ".liveList(drawn: !launching)" not in open("Dobby/ContentView.swift").read():']),
     "TVLINKMACSIZEPY": ([SW], ['src = strip_swift(open(path).read(), path)'], []),
     "MACSHAREGUARDPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
-                        ['with open("Dobby/Info.plist", "rb") as f:', 'with open("Dobby/Dobby.entitlements", "rb") as f:']),
+                        ['with open("Dobby/Info.plist", "rb") as f:', 'with open("Dobby/Dobby.entitlements", "rb") as f:',
+                         'drawer = open("Dobby/MacShare/VisualsDrawer.mm").read()', 'yml = open("project.yml").read()',
+                         'ring = open("Dobby/MacShare/SoundRing.h").read()',
+                         'drawn = drawer + "".join(open("Dobby/MacShare/Visuals%s.h" % n).read() for n in ("Drawer", "Limiter", "Hear", "Words"))']),
     "DECODERESETPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "RENDERPROBEGATEPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"], []),
     "DISPLAYLINKRATEPY": ([SW], ["    src[path] = strip_swift(open(path).read(), path)"],
@@ -254,6 +257,8 @@ for text, where, why in [
      watch, "a debug build, the simulator and a headless run send nothing"),
     ("UIApplication.didEnterBackgroundNotification) { $0.save(.killed, wait: true) }\n", watch, "on disk before the app is suspended"),
     ("            $0.log.send()\n", watch, "sent when it comes back"),
+    ("            r.reached(at, engine: ffmpeg ? .ffmpeg : .system, step: ffmpeg ? Self.step(layer.options) : nil)\n        }\n        guard opened else {",
+     watch, "how far a start came, also before the player is ready (#1106)"),
 ]:
     if where.count(text) != 1:
         sys.stderr.write("FAIL: %s: expected exactly one %r (#1078)\n" % (why, text))
@@ -5063,8 +5068,34 @@ xcrun swiftc -o "$OUTSHARE" \
   Dobby/Offline/OfflinePathAnchor.swift Dobby/MacShare/MacShare.swift Tests/MacShareCheck.swift
 "$OUTSHARE"
 
+# #1099 music visuals drawn by the Mac for a TV: the contract's framing with hostile sizes and names, then the real route
+# with the real drawer (projectM and the hardware encoder) on loopback: refusals, pictures, effects, busy, and an end that
+# frees everything within a second. Needs Vendor/ProjectM.framework (built here when absent; cmake and ninja).
+scripts/build-projectm-mac.sh
+OUTVIS="$(mktemp -d)"
+xcrun clang++ -std=gnu++17 -O2 -fobjc-arc -mmacosx-version-min=14.0 -IVendor/ProjectM.framework/Headers \
+  -c Dobby/MacShare/VisualsDrawer.mm -o "$OUTVIS/drawer.o"
+xcrun swiftc -o "$OUTVIS/mac-visuals-check" -import-objc-header Dobby/MacShare/VisualsDrawer.h \
+  Dobby/AppConfig.swift Dobby/ServerAddresses.swift Dobby/Web/ApiSchemeHandler.swift Dobby/TvLink/TvLink.swift \
+  Dobby/Offline/OfflinePathAnchor.swift Dobby/MacShare/MacShare.swift Dobby/MacShare/MacVisuals.swift \
+  Tests/MacVisualsCheck.swift "$OUTVIS/drawer.o" -FVendor -framework ProjectM -framework OpenGL -framework VideoToolbox \
+  -framework CoreMedia -framework CoreVideo -framework CoreText -framework IOSurface -lc++ -Xlinker -rpath -Xlinker "$PWD/Vendor"
+"$OUTVIS/mac-visuals-check"
+# #1109 the line over them: when it begins, comes apart, is burnt and is gone
+xcrun clang++ -std=gnu++17 -O2 -mmacosx-version-min=14.0 Tests/VisualsWordsCheck.mm -o "$OUTVIS/words-check" -framework OpenGL \
+  -framework CoreText -framework CoreGraphics -framework CoreFoundation
+"$OUTVIS/words-check"
+
+# #1112 the sound of the Mac's music for a TV: the contract's words, the ring behind the audio callback sample for sample,
+# which apps may be heard, then the real route on loopback with a made-up tap and player. No sound device, no permission.
+OUTSOUND="$(mktemp -d)/mac-sound-check"
+xcrun swiftc -o "$OUTSOUND" -import-objc-header Dobby/MacShare/SoundRing.h \
+  Dobby/AppConfig.swift Dobby/ServerAddresses.swift Dobby/Web/ApiSchemeHandler.swift Dobby/TvLink/TvLink.swift \
+  Dobby/Offline/OfflinePathAnchor.swift Dobby/MacShare/MacShare.swift Dobby/MacShare/MacSound.swift Tests/MacSoundCheck.swift
+"$OUTSOUND"
+
 # #709, the source guard, TvLink's rule for the share: nothing in Dobby/MacShare logs or shows an
-# address, port, share key or token. (1) the folder holds MacShare.swift only; (2) the whole file
+# address, port, share key or token. (1) the folder holds MacShare.swift, #1099's MacVisuals.swift and #1112's MacSound.swift only; (2) the whole file
 # sits inside #if os(macOS), and DobbyApp touches MacShareHost only in its macOS branch; (3) no
 # print-style call; (4) one Logger, the mac-share one, called only with a plain literal; (5) no
 # string interpolation at all (headers and paths are built by concatenation, the announce URL by
@@ -5083,12 +5114,12 @@ def fail(msg):
     sys.exit(1)
 
 paths = sorted(glob.glob("Dobby/MacShare/*.swift"))
-if paths != ["Dobby/MacShare/MacShare.swift"]:
-    fail("Dobby/MacShare is expected to hold MacShare.swift only, found %r; guard the new file too" % paths)
+if paths != ["Dobby/MacShare/MacShare.swift", "Dobby/MacShare/MacSound.swift", "Dobby/MacShare/MacVisuals.swift"]:
+    fail("Dobby/MacShare is expected to hold MacShare.swift, MacSound.swift and MacVisuals.swift, found %r; guard the new file too" % paths)
 src = {}
 for path in paths + ["Dobby/DobbyApp.swift"]:
     src[path] = strip_swift(open(path).read(), path)
-share, app = src["Dobby/MacShare/MacShare.swift"], src["Dobby/DobbyApp.swift"]
+share, visuals, app = src["Dobby/MacShare/MacShare.swift"], src["Dobby/MacShare/MacVisuals.swift"], src["Dobby/DobbyApp.swift"]
 # (2)
 body = [l for l in share.split("\n") if l.strip()]
 if body[0] != "#if os(macOS)" or body[-1] != "#endif" or sum(l.startswith("#if") for l in body) != 1:
@@ -5225,6 +5256,62 @@ if apply_body.index("guard on else { return }") > apply_body.index("let network 
 if moved_body.count("guard let was = path, was != now else { return }\n        announced = []\n        announce(browser.tvs)") != 1 \
         or "defer { path = now }" not in moved_body or host.count("NWPathMonitor()") != 1:
     fail741("a changed path clears the announced set and announces to the current TVs again")
+# (10) #1099: the visuals are macOS only and log nothing at all (host, port, key, effect texts); the drawer in
+# Objective-C++ neither, and it hands an effect to projectM as text, never as a file name. The iPhone app has no projectM.
+def fail1099(msg):
+    sys.stderr.write("FAIL: %s (#1099)\n" % msg)
+    sys.exit(1)
+vbody = [l for l in visuals.split("\n") if l.strip()]
+if vbody[0] != "#if os(macOS)" or vbody[-1] != "#endif" or sum(l.startswith("#if") for l in vbody) != 1:
+    fail1099("MacVisuals.swift must sit whole inside one #if os(macOS)")
+if re.search(r"Logger|(?<![\w.])(NSLog|print|debugPrint|dump|os_log|fputs)\s*\(", visuals) or "\\(" in visuals or "x-dobby-share" in visuals.lower():
+    fail1099("MacVisuals.swift logs nothing, builds no text by interpolation and never reads the key")
+drawer = open("Dobby/MacShare/VisualsDrawer.mm").read()
+drawn = drawer + "".join(open("Dobby/MacShare/Visuals%s.h" % n).read() for n in ("Drawer", "Limiter", "Hear", "Words"))
+parts = {n.split("/")[-1] for n in glob.glob("Dobby/MacShare/Visuals*")}
+if parts != {"VisualsDrawer.mm", "VisualsDrawer.h", "VisualsLimiter.h", "VisualsHear.h", "VisualsWords.h"}:
+    fail1099("a new part of the drawer is read by these checks too: %s" % sorted(parts))
+yml = open("project.yml").read()
+if re.search(r"NSLog|printf|os_log|std::(cerr|cout|clog)|exit\(|\b(syslog|perror|f?puts|fwrite|fopen)\(", drawn):
+    fail1099("the drawer logs nothing and never ends the app")
+# #1109: the words sung are never logged or stored: they reach the drawer and nothing else
+if re.search(r"ofstream|writeTo|NSUserDefaults|NSFileManager|NSException", drawn) \
+        or re.findall(r".*\.words.*", visuals) != ["            return .words(String(String.UnicodeScalarView(line.unicodeScalars.filter { $0.properties.generalCategory != .control })).trimmingCharacters(in: .whitespaces))",
+                                                   "        case .words(let line): drawer.words(line)"]:
+    fail1099("words are never logged or stored")
+# an effect loaded into a projectM that already drew one, with the clock back at 0, no longer hears how loud the music is
+loads = drawer[drawer.index("bool load(const std::string &text"):]
+if not 0 < loads.find("make();") < loads.find("projectm_load_preset_data(") or "projectm_destroy(pm)" not in drawer[drawer.index("void make()"):drawer.index("bool load(const std::string &text")]:
+    fail1099("every effect gets a projectM of its own")
+if "projectm_load_preset_data(" not in drawer or "projectm_load_preset_file" in drawer or drawer.split("\n")[2] != "#if TARGET_OS_OSX":
+    fail1099("an effect is loaded as text only, and the drawer is macOS only")
+if "- framework: Vendor/ProjectM.framework\n        embed: true\n        destinationFilters: [macOS]\n" not in yml:
+    fail1099("ProjectM.framework is embedded, in the Mac app only")
+# (11) #1112: the sound is macOS only, never logged, written or played on, and the tap mutes the Mac; the callback has no lock,
+# no allocation and no call out; the system's two questions have their words.
+def fail1112(msg):
+    sys.stderr.write("FAIL: %s (#1112)\n" % msg)
+    sys.exit(1)
+sound = src["Dobby/MacShare/MacSound.swift"]
+sbody = [l for l in sound.split("\n") if l.strip()]
+if sbody[0] != "#if os(macOS)" or sbody[-1] != "#endif" or sum(l.startswith("#if") for l in sbody) != 1:
+    fail1112("MacSound.swift must sit whole inside one #if os(macOS)")
+if re.search(r"Logger|(?<![\w.])(NSLog|print|debugPrint|dump|os_log|fputs)\s*\(", sound) or "\\(" in sound or "x-dobby-share" in sound.lower():
+    fail1112("MacSound.swift logs nothing, builds no text by interpolation and never reads the key")
+if re.search(r"FileHandle|FileManager|\.write\(|OutputStream|AVAudioFile|ExtAudioFile|fopen|dlopen|dlsym|NSClassFromString|perform\(", sound):
+    fail1112("sound is never written anywhere, and no private interface is used")
+if sound.count("muteBehavior = .mutedWhenTapped") != 1 or sound.count("CATapDescription(") != 1:
+    fail1112("the one tap keeps the app silent on this Mac")
+ring = open("Dobby/MacShare/SoundRing.h").read()
+callback = ring[ring.index("OSStatus sound_ring_proc("):ring.index("/// The reader:")]
+if re.search(r"\b(malloc|calloc|realloc|free|printf|pthread_\w+|os_unfair_lock\w*|dispatch_\w+|objc_\w+)\s*\(", callback):
+    fail1112("the audio callback has no lock, no allocation and no call out")
+for name in ["NSAudioCaptureUsageDescription", "NSAppleMusicUsageDescription"]:
+    if not plist.get(name):
+        fail1112("Info.plist must carry " + name)
+if app.count("MacShareHost.shared.sound = MacSound.shared") != 1 \
+        or 'Toggle("Play Music Sound for TVs", isOn: $sound.on)\n                    .disabled(!share.on)' not in app:
+    fail1112("DobbyApp must hand the sound to the share and carry its menu switch")
 print("PASS: Dobby/MacShare is macOS-only, logs plain literals through its one Logger, has no string interpolation, "
       "reads the share key from its header only, and its service type and listener entitlement are declared (#709); "
       "the listener holds off App Nap from start to stop and streams 4 MiB chunks (#739) with one send in flight (#742); "

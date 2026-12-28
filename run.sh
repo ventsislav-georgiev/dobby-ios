@@ -9,6 +9,7 @@ APP=build/Build/Products/Debug/Dobby.app
 
 xcodegen generate
 scripts/fetch-core-package.sh  # #637: the core package the targets link
+scripts/build-projectm-mac.sh  # #1099: Vendor/ProjectM.framework, which the Mac app embeds
 xcodebuild -project Dobby.xcodeproj -scheme Dobby -configuration Debug \
   -destination 'platform=macOS' -derivedDataPath build \
   CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build

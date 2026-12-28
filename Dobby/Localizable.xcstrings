@@ -222,6 +222,23 @@
         }
       }
     },
+    "Draw Music Visuals for TVs": {
+      "extractionState": "manual",
+      "localizations": {
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Рисувай музикални визуализации за телевизори"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draw Music Visuals for TVs"
+          }
+        }
+      }
+    },
     "Duration unknown": {
       "extractionState": "manual",
       "localizations": {
@@ -541,6 +558,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Play / Pause"
+          }
+        }
+      }
+    },
+    "Play Music Sound for TVs": {
+      "extractionState": "manual",
+      "localizations": {
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пускай звука на музиката за телевизори"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play Music Sound for TVs"
           }
         }
       }

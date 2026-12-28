@@ -71,6 +71,11 @@
 	<!-- #248 Type on TV: the in-app scan of the QR the TV's Settings guide shows (iOS; macOS since #731). -->
 	<key>NSCameraUsageDescription</key>
 	<string>Dobby uses the camera to scan the QR code on your TV, so this device can send Settings to it.</string>
+	<!-- #1112: the Mac plays its music on a paired TV (macOS only). -->
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Dobby plays the music of this Mac on your TV. The sound goes to your TV live and is never recorded.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Dobby plays the music you choose on your TV with your music subscription.</string>
 	<!-- #237 Type on TV: the service type the TV advertises while Dobby is in front on it.
 	     #709: the Mac share's own type, advertised by the macOS app while sharing is on. -->
 	<key>NSBonjourServices</key>

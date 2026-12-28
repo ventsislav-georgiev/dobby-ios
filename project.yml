@@ -74,6 +74,12 @@ targets:
       - target: DobbyJDK
         embed: true
         destinationFilters: [iOS]
+      # #1099: projectM 4, built by scripts/build-projectm-mac.sh, for the music visuals the Mac draws for a TV
+      # (Dobby/MacShare). LGPL: a dynamic framework, embedded, so it can be replaced in the bundle
+      # (ThirdPartyNotices/projectM.txt). macOS only: the iPhone app neither links nor holds it.
+      - framework: Vendor/ProjectM.framework
+        embed: true
+        destinationFilters: [macOS]
       # #978: libbluray (HDMV disc menus), built by scripts/build-bluray-ios.sh. LGPL: a dynamic
       # framework, embedded, so it can be replaced in the bundle (ThirdPartyNotices/libbluray.txt).
       # iOS only (the build has no macOS slice); Dobby/Disc/DiscMenu.swift checks canImport(Bluray).
@@ -125,6 +131,10 @@ targets:
         # to HotSpot's (the launch crash). Tests/run-checks.sh pins the boundary on a built app.
         "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphone*]": $(inherited) DOBBY_BDJ
         "SWIFT_OBJC_BRIDGING_HEADER[sdk=iphone*]": BDJHost/native/dobby-bdj-bridge.h
+        # #1099: the Mac's drawer of music visuals (Objective-C++17 over projectM's C headers).
+        "CLANG_CXX_LANGUAGE_STANDARD[sdk=macosx*]": gnu++17
+        "SWIFT_OBJC_BRIDGING_HEADER[sdk=macosx*]": Dobby/MacShare/VisualsDrawer.h
+        "HEADER_SEARCH_PATHS[sdk=macosx*]": $(inherited) $(SRCROOT)/Vendor/ProjectM.framework/Headers
         "HEADER_SEARCH_PATHS[sdk=iphoneos*]": $(inherited) $(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64/Headers
         "HEADER_SEARCH_PATHS[sdk=iphonesimulator*]": $(inherited) $(SRCROOT)/jdk-ios/out/ZeroJDK.xcframework/ios-arm64-simulator/Headers
     preBuildScripts:
