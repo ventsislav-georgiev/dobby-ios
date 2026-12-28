@@ -1,6 +1,9 @@
 // #1099: music visuals for a TV, drawn with projectM and encoded as video. macOS only; MacVisuals.swift is its one user
 // (the app target's bridging header on macOS). Nothing here touches the network, and nothing is logged.
 #import <Foundation/Foundation.h>
+#if TARGET_OS_OSX
+#include "SoundRing.h" // #1112: MacSound.swift reads it through this bridging header
+#endif
 
 NS_ASSUME_NONNULL_BEGIN
 

@@ -562,6 +562,23 @@
         }
       }
     },
+    "Play Music Sound for TVs": {
+      "extractionState": "manual",
+      "localizations": {
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пускай звука на музиката за телевизори"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play Music Sound for TVs"
+          }
+        }
+      }
+    },
     "Played": {
       "extractionState": "manual",
       "localizations": {

@@ -2,7 +2,6 @@
 import Combine
 import Foundation
 import ImageIO
-import IOKit.ps
 import Network
 
 /// #1099: music visuals drawn by the Mac for a paired TV. One more route of the share server
@@ -65,22 +64,15 @@ enum VisualsWire {
     private static func number(_ data: Data) -> UInt32 { data.reduce(0) { $0 << 8 | UInt32($1) } }
     private static func bytes(_ v: UInt32) -> Data { Data([UInt8(v >> 24), UInt8(v >> 16 & 255), UInt8(v >> 8 & 255), UInt8(v & 255)]) }
 
-    /// Cuts the TV's bytes into messages: type (1), length (4, big endian), payload.
     struct Reader {
-        private var buffer = Data()
+        private var frames = MacShareFrames(largest: VisualsWire.largest)
 
-        mutating func feed(_ data: Data) { buffer.append(data) }
+        mutating func feed(_ data: Data) { frames.feed(data) }
 
         /// The next whole message; nil until more bytes are there. Unknown types are skipped; a payload
         /// over 8 MB, or one that does not fit its type, throws, and the connection ends.
         mutating func next() throws -> Message? {
-            while buffer.count >= 5 {
-                let start = buffer.startIndex
-                let type = buffer[start], length = Int(number(buffer[start + 1..<start + 5]))
-                guard length <= largest else { throw Malformed() }
-                guard buffer.count >= 5 + length else { return nil }
-                let payload = Data(buffer[start + 5..<start + 5 + length])
-                buffer = buffer.count == 5 + length ? Data() : Data(buffer[(start + 5 + length)...])
+            while let (type, payload) = try frames.next() {
                 if let message = try VisualsWire.message(type, payload) { return message }
             }
             return nil
@@ -149,7 +141,7 @@ enum VisualsWire {
 }
 
 /// The route's owner: the menu switch, one session at a time.
-final class MacVisuals: ObservableObject, MacShareVisuals {
+final class MacVisuals: ObservableObject, MacShareUpgrade {
     static let onKey = "macVisualsOn"
     static let shared = MacVisuals()
 
@@ -174,9 +166,7 @@ final class MacVisuals: ObservableObject, MacShareVisuals {
     /// Why the Mac does not draw now: the switch is off, or it runs on its battery.
     static func refusal() -> String? {
         if !(UserDefaults.standard.object(forKey: onKey) as? Bool ?? true) { return "off" }
-        let source = IOPSCopyPowerSourcesInfo().map { $0.takeRetainedValue() }
-        let kind = source.flatMap { IOPSGetProvidingPowerSourceType($0) }.map { $0.takeUnretainedValue() as String }
-        return kind == kIOPMBatteryPowerKey ? "battery" : nil
+        return MacShare.onBattery() ? "battery" : nil
     }
 
     private static var activity: NSObjectProtocol?
@@ -190,15 +180,14 @@ final class MacVisuals: ObservableObject, MacShareVisuals {
 
     /// On the server's queue: the key is right and the route is ours.
     func take(_ connection: NWConnection, _ request: MacShare.Request, _ rest: Data, on queue: DispatchQueue) {
-        guard request.headers["upgrade"]?.lowercased() == "dobby-visuals",
-              request.headers["connection"]?.lowercased().contains("upgrade") == true else { refuse(connection, 400); return }
+        guard MacShare.upgrades(request, to: "dobby-visuals") else { MacShare.refuse(connection, 400); return }
         let offer: VisualsWire.Offer
         switch VisualsWire.asked(request.headers["x-visuals"]) {
-        case .malformed: refuse(connection, 400); return
-        case .otherVersion: refuse(connection, 409, "cannot"); return
+        case .malformed: MacShare.refuse(connection, 400); return
+        case .otherVersion: MacShare.refuse(connection, 409, "cannot"); return
         case .offer(let o): offer = o
         }
-        if let why = refusal() { refuse(connection, 409, why); return }
+        if let why = refusal() { MacShare.refuse(connection, 409, why); return }
         let session = VisualsSession(connection, offer, folder: folder, queue: queue, awake: awake, refusal: refusal) { [weak self] ended in
             self?.lock.withLock { if self?.session === ended { self?.session = nil } }
         }
@@ -207,23 +196,11 @@ final class MacVisuals: ObservableObject, MacShareVisuals {
             self.session = session
             return true
         }
-        guard free else { refuse(connection, 409, "busy"); return }
+        guard free else { MacShare.refuse(connection, 409, "busy"); return }
         session.open(rest)
     }
 
     func stop() { lock.withLock { session }?.stop() }
-
-    private func refuse(_ connection: NWConnection, _ status: Int, _ why: String? = nil) { Self.refuse(connection, status, why) }
-
-    fileprivate static func refuse(_ connection: NWConnection, _ status: Int, _ why: String?) {
-        var answer = MacShare.Answer(status: status)
-        if let why {
-            answer.body = Data(("{\"why\":\"" + why + "\"}").utf8)
-            answer.headers = [("Content-Type", "application/json")]
-        }
-        connection.send(content: MacShare.head(answer) + answer.body, contentContext: .finalMessage, isComplete: true,
-                        completion: .contentProcessed { _ in connection.cancel() })
-    }
 }
 
 /// One TV's session. Its state lives on the server's queue; opening, textures, effects and the
@@ -266,7 +243,7 @@ private final class VisualsSession {
 
     private func opened(_ made: (VisualsDrawer, String)?, _ rest: Data) {
         guard let (drawer, codec) = made else {
-            if !over { over = true; MacVisuals.refuse(connection, 409, "cannot"); free(nil) }
+            if !over { over = true; MacShare.refuse(connection, 409, "cannot"); free(nil) }
             return
         }
         guard !over else { free(drawer); return }
