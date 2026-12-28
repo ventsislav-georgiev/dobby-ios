@@ -268,7 +268,7 @@ enum MacVisualsCheck {
         until(tv, "an effect that does not load is told") { type, body in check(type != 129 || body[7] == 1, "the shown effect stays"); return type == 130 && body == Data([0, 0, 0, 2, 0]) }
         tv.say(effect(3, withTexture, blend: 0.3))
         until(tv, "the next effect with its texture, blended in", shows(3))
-        tv.say(effect(4, small, blend: 5))
+        tv.say(effect(4, small, blend: 30))
         until(tv, "a long blend begins", shows(4))
         tv.say(effect(5, small))
         until(tv, "and a newer effect does not wait for its end", shows(5))
@@ -300,8 +300,9 @@ enum MacVisualsCheck {
         usleep(500_000)
         let before = threads()
         for i in 0..<10 {
-            let one = ask(port)
-            check(one.head().contains(" 101 "), "session " + String(i))
+            let one = i == 0 ? ask(port, offer: "v=1;w=1920;h=1080;fps=50;codecs=h264") : ask(port)
+            let head = one.head()
+            check(head.contains(" 101 ") && (i > 0 || head.contains("w=1920;h=1080;fps=50;codec=h264\r\n")), "session " + String(i))
             one.say(effect(1, small))
             until(one, "a picture in session " + String(i), shows(1))
             if i % 2 == 0 { one.hangUp(); freed("session " + String(i)) } else { visuals.stop(); check(one.ends(), "stop() ends the connection"); one.hangUp(); freed("stopped session") }
