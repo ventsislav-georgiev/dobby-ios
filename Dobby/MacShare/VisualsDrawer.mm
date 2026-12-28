@@ -80,7 +80,9 @@ struct Mix {
 /// One projectM in its own GL context, so that the next effect is made ready aside.
 struct Engine {
     CGLContextObj ctx = nullptr; projectm_handle pm = nullptr; GLuint fbo = 0, tex = 0, depth = 0; int64_t began = 0; bool refused = false; uint32_t id = 0;
-    void open(CGLPixelFormatObj pix, CGLContextObj share, int w, int h, int fps, const char *textures) {
+    int w = 0, h = 0, fps = 0; std::string textures;
+    void open(CGLPixelFormatObj pix, CGLContextObj share, int width, int height, int rate, const char *folder) {
+        w = width; h = height; fps = rate; textures = folder;
         if (CGLCreateContext(pix, share, &ctx)) broken("context");
         CGLSetCurrentContext(ctx);
         glGenFramebuffers(1, &fbo); glBindFramebuffer(GL_FRAMEBUFFER, fbo); glGenTextures(1, &tex); glBindTexture(GL_TEXTURE_2D, tex);
@@ -89,20 +91,32 @@ struct Engine {
         glGenRenderbuffers(1, &depth); glBindRenderbuffer(GL_RENDERBUFFER, depth); glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depth);
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) broken("framebuffer");
+        make();
+    }
+    /// Every effect gets a projectM of its own: one that is used again keeps its running average of the loudness, which a
+    /// clock set back to 0 breaks for good (most effects then stay dark or hear nothing but the beat). About 40 ms.
+    void make() {
+        if (pm) { projectm_destroy(pm); pm = nullptr; }
         if (!(pm = projectm_create())) broken("projectm");
         projectm_set_window_size(pm, (size_t) w, (size_t) h); projectm_set_fps(pm, fps); projectm_set_mesh_size(pm, 96, 54);
         projectm_set_aspect_correction(pm, true); projectm_set_hard_cut_enabled(pm, false); projectm_set_preset_locked(pm, true);
-        projectm_set_texture_search_paths(pm, &textures, 1);
+        const char *folder = textures.c_str(); projectm_set_texture_search_paths(pm, &folder, 1);
         projectm_set_preset_switch_failed_event_callback(pm, [](const char *, const char *, void *me) { ((Engine *) me)->refused = true; }, this);
     }
     void draw(const Hear &h) { projectm_set_frame_time(pm, (double) (ns() - began) / 1e9); projectm_pcm_add_float(pm, h.out, HEARD, PROJECTM_MONO); projectm_opengl_render_frame_fbo(pm, fbo); }
-    /// On the loading thread. The text goes into projectM as text only, never as a file name.
-    bool load(const std::string &text, uint32_t effect) {
-        refused = false; id = effect; began = ns(); projectm_set_frame_time(pm, 0); projectm_load_preset_data(pm, text.c_str(), false);
+    /// On the loading thread. The text goes into projectM as text only, never as a file name. The effect then runs aside for
+    /// AHEAD pictures of the music that plays, as many start from black; heard gives the levels, or false to stop.
+    template <class Heard> bool load(const std::string &text, uint32_t effect, Heard heard) {
+        static const int AHEAD = 45;
+        glFinish(); make();
+        refused = false; id = effect; projectm_set_frame_time(pm, 0); projectm_load_preset_data(pm, text.c_str(), false);
         if (refused) return false;
-        Hear quiet; uint8_t lv[BANDS]; memset(lv, 150, sizeof lv);
-        for (int i = 0; i < 3; i++) { quiet.make(lv, 1 / 60.); draw(quiet); }
-        glFinish(); return true;
+        Hear hear; uint8_t lv[BANDS];
+        for (int i = 1; i <= AHEAD && heard(lv); i++) {
+            hear.make(lv, 1. / fps); began = ns() - (int64_t) i * 1000000000 / fps; draw(hear); glFinish();
+            usleep(4000); // the effect that is shown needs the GPU too
+        }
+        return true;
     }
     void close() {
         if (!ctx) return;
@@ -205,7 +219,9 @@ struct Engine {
             want = std::move(*_next); _next.reset(); _free = false; aside = _on ^ 1;
         }
         bool ok = false;
-        try { CGLSetCurrentContext(_engine[aside].ctx); ok = _engine[aside].load(want.text, want.id); } catch (...) { }
+        try { CGLSetCurrentContext(_engine[aside].ctx); ok = _engine[aside].load(want.text, want.id, [&](uint8_t *lv) {
+            std::lock_guard<std::mutex> l(_m); memcpy(lv, _levels, BANDS); return !_closing;
+        }); } catch (...) { }
         CGLSetCurrentContext(nullptr);
         { std::lock_guard<std::mutex> l(_m); if (ok) { _ready = true; _blend = want.blend; } else _free = true; }
         void (^told)(uint32_t, BOOL) = self.effect; if (told) told(want.id, ok);

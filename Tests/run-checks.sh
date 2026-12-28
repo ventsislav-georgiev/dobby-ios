@@ -5258,6 +5258,10 @@ drawn = drawer + open("Dobby/MacShare/VisualsLimiter.h").read() + open("Dobby/Ma
 yml = open("project.yml").read()
 if re.search(r"NSLog|printf|os_log|std::cerr|exit\(", drawn):
     fail1099("the drawer logs nothing and never ends the app")
+# an effect loaded into a projectM that already drew one, with the clock back at 0, no longer hears how loud the music is
+loads = drawer[drawer.index("bool load(const std::string &text"):]
+if not 0 < loads.find("make();") < loads.find("projectm_load_preset_data(") or "projectm_destroy(pm)" not in drawer[drawer.index("void make()"):drawer.index("bool load(const std::string &text")]:
+    fail1099("every effect gets a projectM of its own")
 if "projectm_load_preset_data(" not in drawer or "projectm_load_preset_file" in drawer or drawer.split("\n")[2] != "#if TARGET_OS_OSX":
     fail1099("an effect is loaded as text only, and the drawer is macOS only")
 if "- framework: Vendor/ProjectM.framework\n        embed: true\n        destinationFilters: [macOS]\n" not in yml:
