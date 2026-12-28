@@ -180,7 +180,7 @@ Mac to TV:
 - No picture comes before the first effect is ready. Levels that find the Mac still drawing are answered by the next
   picture only; with more than 50 ms of pictures not yet taken by the TV a picture is left out before it is encoded.
 - A newer effect ends a blend still running. The flash limiter works on the finished picture, before the encoder.
-- Bitrate: 40 Mbit/s, down to 8 by thirds while p95 is over 150 ms or pictures are left out, up again at 135 ms or less.
+- Bitrate: 40 Mbit/s, down to 16 by thirds while p95 is over 260 ms or pictures are left out, up again at 230 ms or less.
 - The Mac ends the session when the TV closes, after 3 s without a byte, on its battery, and when the switch or sharing
   is turned off; the context, the encoder, the textures and the awake hold are gone within a second. While it draws the
   Mac does not idle-sleep; its display may.

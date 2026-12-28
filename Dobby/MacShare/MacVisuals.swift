@@ -16,7 +16,7 @@ enum VisualsWire {
     static let version = 1
     static let largest = 8 << 20
     static let levelBytes = 32
-    static let bitrates = 8_000_000...40_000_000
+    static let bitrates = 16_000_000...40_000_000 // with less, words get soft edges
 
     struct Offer: Equatable {
         var width: Int, height: Int, fps: Int, codecs: [String]
@@ -132,10 +132,10 @@ enum VisualsWire {
     static func effect(_ id: UInt32, ok: Bool) -> Data { Data([130, 0, 0, 0, 5]) + bytes(id) + Data([ok ? 1 : 0]) }
 
     /// The next bitrate: down by a third when pictures had to be left out or the TV's p95 (ms from levels
-    /// to picture) is late, up by a tenth of the most when the TV says it is well. p95 nil: no word from the TV.
+    /// to picture) is very late (a busy Mac alone makes it 200 or so, and fewer bits do not help that), up by a tenth of the most when the TV says it is well. p95 nil: no word from the TV.
     static func bitrate(_ now: Int, p95: Int?, leftOut: Int) -> Int {
-        if leftOut > 2 || (p95 ?? 0) > 150 { return max(bitrates.lowerBound, now * 2 / 3) }
-        if let p95, p95 <= 135, leftOut == 0 { return min(bitrates.upperBound, now + bitrates.upperBound / 10) }
+        if leftOut > 2 || (p95 ?? 0) > 260 { return max(bitrates.lowerBound, now * 2 / 3) }
+        if let p95, p95 <= 230, leftOut == 0 { return min(bitrates.upperBound, now + bitrates.upperBound / 10) }
         return now
     }
 }

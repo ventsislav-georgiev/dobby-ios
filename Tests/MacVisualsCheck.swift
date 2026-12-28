@@ -123,12 +123,12 @@ enum MacVisualsCheck {
     static func theBitrateFollowsTheWay() {
         let most = 40_000_000
         check(VisualsWire.bitrate(most, p95: 100, leftOut: 0) == most, "never over 40")
-        check(VisualsWire.bitrate(most, p95: 200, leftOut: 0) < most && VisualsWire.bitrate(most, p95: nil, leftOut: 3) < most, "late or left out: lower")
-        check(VisualsWire.bitrate(20_000_000, p95: 100, leftOut: 0) > 20_000_000, "well again: higher")
-        check(VisualsWire.bitrate(20_000_000, p95: nil, leftOut: 0) == 20_000_000 && VisualsWire.bitrate(20_000_000, p95: 140, leftOut: 0) == 20_000_000, "between, or no word: as it is")
+        check(VisualsWire.bitrate(most, p95: 270, leftOut: 0) < most && VisualsWire.bitrate(most, p95: nil, leftOut: 3) < most, "late or left out: lower")
+        check(VisualsWire.bitrate(20_000_000, p95: 200, leftOut: 0) > 20_000_000, "well again: higher")
+        check(VisualsWire.bitrate(20_000_000, p95: nil, leftOut: 0) == 20_000_000 && VisualsWire.bitrate(20_000_000, p95: 250, leftOut: 0) == 20_000_000, "between, or no word: as it is")
         var now = most
         for _ in 0..<20 { now = VisualsWire.bitrate(now, p95: 999, leftOut: 9) }
-        check(now == 8_000_000, "never under 8")
+        check(now == 16_000_000, "never under 16")
     }
 
     // MARK: The route
