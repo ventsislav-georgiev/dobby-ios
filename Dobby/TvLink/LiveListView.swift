@@ -158,6 +158,7 @@ private struct LiveListPanel: View {
                 Section {
                     ForEach(show.coming) { coming($0) }
                     if show.coming.isEmpty { Text(L("Nothing is lined up yet.")).font(.subheadline).foregroundStyle(tint.text(0x99)) }
+                    ForEach(show.failed) { coming($0) }
                 } header: { heading(L("Coming up")) } footer: {
                     Text(L("An added song is heard after about its own length plus 5 minutes."))
                         .font(.footnote).foregroundStyle(tint.text(0x99))
@@ -201,10 +202,11 @@ private struct LiveListPanel: View {
     }
 
     private func coming(_ song: LiveList.Song) -> some View {
-        HStack(spacing: 8) {
+        let faint = song.state == .planned || song.state == .failed
+        return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                names(song.title, song.artist, faint: song.state == .planned)
-                Text(LiveList.words(song)).font(.caption).foregroundStyle(tint.text(song.state == .planned ? 0x80 : 0xB3))
+                names(song.title, song.artist, faint: faint)
+                Text(LiveList.words(song)).font(.caption).foregroundStyle(tint.text(faint ? 0x80 : 0xB3))
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)

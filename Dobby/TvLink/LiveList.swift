@@ -9,12 +9,14 @@ import Security
 enum LiveList {
     static let textLimit = 80
     static let songLimit = 40
+    static let failedLimit = 10
     static let resultLimit = 20
+    static let whyLimit = 120
     static let bodyLimit = 64 * 1024
     static let callSeconds = 3.0
     static let searchSeconds = 45.0
 
-    enum State: String { case played, now, ready, planned, recording }
+    enum State: String { case played, now, ready, planned, recording, failed }
 
     struct Song: Identifiable, Equatable {
         /// The DJ's own text (digits, a name, an address): it goes back as it came.
@@ -24,6 +26,8 @@ enum LiveList {
         let state: State
         /// Until a recording is likely ready.
         let seconds: Int?
+        /// #1097: the reason of a failed wish, when the TV gave one.
+        var why: String? = nil
         var id: String { key }
     }
 
@@ -31,9 +35,11 @@ enum LiveList {
         var songs: [Song] = []
         var now: String?
 
-        var current: Song? { songs.first { $0.key == now } ?? songs.first { $0.state == .now } }
-        /// Still to be heard, in the TV's order; exactly these can be removed.
+        var current: Song? { songs.first { $0.key == now && $0.state != .failed } ?? songs.first { $0.state == .now } }
+        /// Still to be heard, in the TV's order; these and the failed ones can be removed.
         var coming: [Song] { songs.filter { [.ready, .planned, .recording].contains($0.state) && $0.key != current?.key } }
+        /// #1097: wishes that could not be made. The TV drops them after a minute; they are no coming songs.
+        var failed: [Song] { songs.filter { $0.state == .failed } }
         var played: [Song] { songs.filter { [.played, .now].contains($0.state) && $0.key != current?.key } }
     }
 
@@ -95,9 +101,12 @@ enum LiveList {
         guard let rows = o["songs"] as? [Any] else { return .failed }
         var seen = Set<String>()
         var songs = rows.compactMap(song).filter { seen.insert($0.key).inserted }
+        // Beside the songs: a failed wish takes no song's place.
+        let failed = songs.filter { $0.state == .failed }.prefix(failedLimit)
+        songs.removeAll { $0.state == .failed }
         // Over the limit the oldest played songs go first, so a long set never hides what is coming.
         while songs.count > songLimit, let old = songs.firstIndex(where: { $0.state == .played }) { songs.remove(at: old) }
-        return .live(Show(songs: Array(songs.prefix(songLimit)), now: key(o["now"])))
+        return .live(Show(songs: Array(songs.prefix(songLimit)) + failed, now: key(o["now"])))
     }
 
     static func song(_ v: Any?) -> Song? {
@@ -105,8 +114,9 @@ enum LiveList {
               let state = (o["state"] as? String).flatMap(State.init) else { return nil }
         let title = clean(o["title"])
         guard !title.isEmpty else { return nil }
+        let why = state == .failed ? clean(o["why"], whyLimit) : ""
         return Song(key: key, artist: clean(o["artist"]), title: title, state: state,
-                    seconds: state == .recording ? length(o["seconds"]) : nil)
+                    seconds: state == .recording ? length(o["seconds"]) : nil, why: why.isEmpty ? nil : why)
     }
 
     /// The search id the TV handed out, already escaped for the query.
@@ -192,6 +202,7 @@ enum LiveList {
         case .now: return L("Playing on the TV now")
         case .ready: return L("Ready")
         case .planned: return L("Planned")
+        case .failed: return song.why ?? noReason
         case .recording:
             guard let seconds = song.seconds else { return L("Recording") }
             let minutes = String(max(1, (seconds + 59) / 60))
@@ -205,9 +216,11 @@ enum LiveList {
     /// are open, so the TV's own line is shown, cleaned and cut.
     static func refusal(_ body: Data, adding: Bool) -> String {
         guard adding else { return L("Too late to remove it: the song is playing or about to play.") }
-        let why = clean(object(body)?["why"], 120)
-        return why.isEmpty ? L("The DJ could not take this song.") : why
+        let why = clean(object(body)?["why"], whyLimit)
+        return why.isEmpty ? noReason : why
     }
+
+    private static var noReason: String { L("The DJ could not take this song.") }
 
     // MARK: Calls
 

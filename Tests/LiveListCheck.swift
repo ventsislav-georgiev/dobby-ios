@@ -13,6 +13,7 @@ enum LiveListCheck {
             ("accountIsTheKeyedHashOfTheTidiedEmail", accountIsTheKeyedHashOfTheTidiedEmail),
             ("thePageSaysWhoIsSignedIn", thePageSaysWhoIsSignedIn),
             ("aListIsReadAsData", aListIsReadAsData),
+            ("aFailedWishIsShownApartWithItsReason", aFailedWishIsShownApartWithItsReason),
             ("limitsHold", limitsHold),
             ("wrongTypesNeverCrash", wrongTypesNeverCrash),
             ("aListHidesAtTheThirdMissOrAtOnce", aListHidesAtTheThirdMissOrAtOnce),
@@ -83,7 +84,8 @@ enum LiveListCheck {
      {"key":"song:track:4cO","artist":"Tin Garden","title":"Rust and Rain","state":"ready"},
      {"key":"14","artist":"Night Tram","title":"Last Stop","state":"recording","seconds":240},
      {"key":"15","artist":"Glass Owl","title":"Quiet Hour","state":"planned","seconds":99},
-     {"key":"16","artist":"X","title":"Y","state":"dancing"}]}
+     {"key":"16","artist":"X","title":"Y","state":"dancing"},
+     {"key":"w1","artist":"Tin Garden","title":"Cold Kettle","state":"failed","why":"no kettle"}]}
     """
 
     static func aListIsReadAsData() async {
@@ -91,12 +93,30 @@ enum LiveListCheck {
         check(s.current?.key == "12", "the current song is the one now names")
         check(s.coming.map(\.key) == ["song:track:4cO", "14", "15"], "the coming ones keep the TV's order")
         check(s.played.map(\.key) == ["11"], "the played ones are apart")
-        check(s.songs.count == 5, "an unknown state is ignored")
+        check(s.songs.count == 6 && !s.songs.contains { $0.key == "16" }, "an unknown state is ignored")
         check(s.songs.first { $0.key == "14" }?.seconds == 240 && s.songs.first { $0.key == "15" }?.seconds == nil, "seconds only with recording")
         check(show(#"{"live":true,"songs":[]}"#).songs.isEmpty, "an empty live list is still live")
         check(live(#"{"live":false}"#) == .notLive && live("", 404) == .notLive, "live false and 404 are nothing playing")
         check(live("{}", 401) == .forgotten, "401 is a forgotten phone")
         check(live("{}", 302) == .failed && live("{}", 429) == .failed && live("{}", 500) == .failed, "any other status is a failure")
+    }
+
+    /// #1097
+    static func aFailedWishIsShownApartWithItsReason() async {
+        let s = show(#"{"live":true,"now":"w1","songs":[{"key":"w1","artist":"Tin Garden","title":"Rust","state":"failed","why":"The kettle\nis cold","seconds":9},{"key":"12","title":"Low Tide","state":"now"},{"key":"w2","title":"T","state":"failed"},{"key":"w3","title":"T","state":"failed","why":7},{"key":"15","title":"Quiet Hour","state":"planned","why":"not shown"}]}"#)
+        check(s.songs.map(\.key) == ["12", "15", "w1", "w2", "w3"], "failed wishes are read and come after the others")
+        check(s.failed.map(\.key) == ["w1", "w2", "w3"], "they are a group of their own")
+        check(s.coming.map(\.key) == ["15"] && s.played.isEmpty, "they count nowhere as coming or played")
+        check(s.current?.key == "12", "a failed wish is never the current song")
+        check(LiveList.words(s.failed[0]) == "The kettle is cold" && s.failed[0].seconds == nil, "the reason stands for the state")
+        check(s.failed[1...].allSatisfy { LiveList.words($0) == "The DJ could not take this song." }, "without a reason our own words")
+        check(LiveList.words(s.coming[0]) == "Planned" && s.coming[0].why == nil, "only a failed wish has a reason")
+        let long = LiveList.song(["key": "1", "title": "T", "state": "failed", "why": String(repeating: "w", count: 300)])
+        check(long?.why?.count == 120, "a reason is cut at 120")
+        let ready = (0..<40).map { #"{"key":"\#($0)","title":"T","state":"ready"}"# }
+        let wishes = (0..<30).map { #"{"key":"w\#($0)","title":"T","state":"failed"}"# }
+        let full = show(#"{"live":true,"songs":[\#((wishes + ready).joined(separator: ","))]}"#)
+        check(full.coming.count == 40 && full.failed.count == 10, "a failed wish takes no song's place, and at most 10 are kept")
     }
 
     static func limitsHold() async {
@@ -280,7 +300,7 @@ enum LiveListCheck {
                 return c.body.contains("r1") ? http(200, #"{"key":"20","artist":"Moss Choir","title":"Green Bell","state":"planned"}"#)
                                              : http(409, #"{"why":"no room"}"#)
             }
-            return http(c.body == #"{"key":"song:track:4cO"}"# ? 200 : 409, #"{"ok":true}"#)
+            return http([#"{"key":"song:track:4cO"}"#, #"{"key":"w1"}"#].contains(c.body) ? 200 : 409, #"{"ok":true}"#)
         }
         let at = await tv.start()
         let m = model(at, Keys()) { signedIn }
@@ -300,6 +320,9 @@ enum LiveListCheck {
         await until("a removal ends") { m.removing.isEmpty }
         m.remove(m.show!.coming.first { $0.key == "14" }!)
         await until("a refused removal says so") { m.note?.hasPrefix("Too late") == true }
+        m.remove(m.show!.failed[0])
+        await until("a failed wish goes too") { m.removing.isEmpty && m.note == nil }
+        check(tv.calls.contains { $0.line.contains("/remove") && $0.body.contains("w1") }, "its key goes to the TV")
         let adds = tv.calls.dropFirst(before).filter { $0.line.contains("/add") }
         check(adds.count == 2, "a double tap adds once, got \(adds.count)")
         check(tv.mostAtOnce == 1, "one request at a time, got \(tv.mostAtOnce)")
