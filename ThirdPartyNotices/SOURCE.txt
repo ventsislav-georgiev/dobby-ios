@@ -1,12 +1,12 @@
-Where to get the source of the open-source code in Dobby for iPhone and iPad
-============================================================================
+Where to get the source of the open-source code in Dobby for iPhone, iPad and Mac
+==================================================================================
 
 Dobby's iOS build files are public:
 
   https://github.com/ventsislav-georgiev/dobby-ios   (github.com/ventsislav-georgiev/dobby-ios)
 
 For the parts of the app that are licensed under the GNU GPL or LGPL (OpenJDK, libbluray, libudfread, and the
-libbluray Java code in the BD-J layer jar), the corresponding source is the upstream release named in the pinned
+libbluray Java code in the BD-J layer jar; on the Mac, projectM), the corresponding source is the upstream release named in the pinned
 lock file, plus the build script and patches below, all in that repository. Nothing is built from a source that
 is not listed here.
 
@@ -21,6 +21,9 @@ libbluray and libudfread (LGPL 2.1 or later), in Frameworks/Bluray.framework
   pins:     bluray-ios.lock (bluray_url, bluray_sha256, udfread_url, udfread_sha256)
   build:    scripts/build-bluray-ios.sh
   patches:  scripts/bluray-ios-patches/ (C patches), scripts/bluray-ios-patches/bdj-java/ (Java patches)
+projectM (LGPL 2.1 or later), in the Mac app only: Contents/Frameworks/ProjectM.framework
+  pins:     projectm.lock (projectm_commit, eval_commit, tar_sha256)
+  build:    scripts/build-projectm-mac.sh
 BD-J layer jar (libbluray Java code, LGPL 2.1 or later; ASM, BSD, see ASM.txt)
   pins:     bdj-layer.lock (and the libbluray tarball in bluray-ios.lock)
   build:    scripts/build-bdj-layer-ios.sh

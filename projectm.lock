@@ -1,0 +1,10 @@
+# Pins for scripts/build-projectm-mac.sh (music visuals drawn by the Mac for a TV, #1099). projectM 4 from its public
+# repository, its projectm-eval submodule beside it; sha256 is that of the uncompressed tar the script packs from the
+# two commits. Bump all three together.
+projectm_repo=https://github.com/projectM-visualizer/projectm.git
+projectm_commit=666e06826a44817cf593e86b6a18e9b66394a566
+eval_repo=https://github.com/projectM-visualizer/projectm-eval.git
+eval_commit=22fb0cfd8f2dfbcd2b68f2443e7f44e19b32c09a
+tar_sha256=66603e3b19078e8382fa8d08a9cbf3a27d2f0dd5f97408550b6e06113dc6647a
+version=4.2.0
+macos_min=14.0
