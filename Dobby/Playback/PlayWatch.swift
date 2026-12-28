@@ -109,6 +109,10 @@ final class PlayWatch {
             if now != ObjectIdentifier(KSOptions.firstPlayerType), engine != now { r.retry() }
             engine = now
         }
+        if let at = PlayRecord.State(rawValue: state.description) {
+            let ffmpeg = p is KSMEPlayer
+            r.reached(at, engine: ffmpeg ? .ffmpeg : .system, step: ffmpeg ? Self.step(layer.options) : nil)
+        }
         guard opened else { return r.sample(ready: false, wants: state != .paused, seeking: false, picture: false, posMs: 0) }
         let at = p.currentPlaybackTime, seeking = p.playbackState == .seeking
         if p.duration.isFinite, p.duration < 1e6 { r.duration(Int64(p.duration * 1000)) }
@@ -147,6 +151,12 @@ final class PlayWatch {
         let json = r.json(how, error: error)
         NSLog("%@", DiagReport.redact(PlayLog.line + json))
         log.finished(json, bad: !r.bad.isEmpty, played: played)
+    }
+
+    /// #1106: KSPlayer's options outlive a play, and its other engine writes these times too: only those after this
+    /// engine's own start count.
+    private static func step(_ o: KSOptions) -> PlayRecord.Step {
+        o.openTime < o.prepareTime ? .opening : o.findTime < o.prepareTime ? .opened : .probed
     }
 
     /// Whether a picture is up. Without a video track (sound alone, or parked in the background) the sound is the play.

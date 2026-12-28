@@ -254,6 +254,8 @@ for text, where, why in [
      watch, "a debug build, the simulator and a headless run send nothing"),
     ("UIApplication.didEnterBackgroundNotification) { $0.save(.killed, wait: true) }\n", watch, "on disk before the app is suspended"),
     ("            $0.log.send()\n", watch, "sent when it comes back"),
+    ("            r.reached(at, engine: ffmpeg ? .ffmpeg : .system, step: ffmpeg ? Self.step(layer.options) : nil)\n        }\n        guard opened else {",
+     watch, "how far a start came, also before the player is ready (#1106)"),
 ]:
     if where.count(text) != 1:
         sys.stderr.write("FAIL: %s: expected exactly one %r (#1078)\n" % (why, text))

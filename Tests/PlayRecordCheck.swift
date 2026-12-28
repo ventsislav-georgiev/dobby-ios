@@ -217,6 +217,24 @@ enum PlayRecordCheck {
         check(PlayRecord.errorCode("https://host.example.invalid/a?token=invented", 3) == "OTHER", "an error's own words never pass")
         check(object(p.record.json(.unresolved))["openedMs"] == nil, "a source that never opened has no opening")
 
+        // #1106: a start without a picture tells how far the player came; one with a picture does not.
+        let stuck = Play()
+        stuck.bytes = .max - 1_023   // the count goes over its end
+        stuck.record = PlayRecord(env: .init(now: { stuck.ms }, wall: { Play.wall + stuck.ms }, received: { stuck.bytes }, link: { .wifi }),
+                                  kind: .direct, app: 7, platform: "mac", device: "x")
+        check(stuck.json["state"] == nil && stuck.json["receivedKb"] == nil, "no player came up")
+        stuck.record.reached(.preparing, engine: .system, step: nil)
+        check(stuck.json["engine"] as? String == "system" && stuck.json["step"] == nil, "the system's engine tells no step")
+        stuck.record.reached(.preparing, engine: .ffmpeg, step: .opened)
+        stuck.bytes = 2_048
+        stuck.run(48_000, ready: false)
+        check(stuck.json["state"] as? String == "preparing" && stuck.json["engine"] as? String == "ffmpeg"
+            && stuck.json["step"] as? String == "opened" && stuck.int("receivedKb") == 3, "where it stood: \(stuck.json)")
+        let told = stuck.record.json(.closed)
+        check(DiagReport.redact(told) == told, "the redaction leaves it whole")
+        stuck.run(1_000)
+        check(["state", "engine", "step", "receivedKb"].allSatisfy { stuck.json[$0] == nil }, "a picture came")
+
         func kind(_ url: String?, _ mime: String? = nil, dub: Bool = false, disc: Bool = false) -> PlayRecord.Kind {
             PlayRecord.kind(youtube: false, trailer: false, dub: dub, disc: disc, url: url, mime: mime)
         }
