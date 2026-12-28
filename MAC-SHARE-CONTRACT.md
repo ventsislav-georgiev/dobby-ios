@@ -149,7 +149,7 @@ Request: `GET /v1/visuals` with `X-Dobby-Share: <key>`, `Connection: Upgrade`, `
 
 | answer | meaning |
 |---|---|
-| `101`, `X-Visuals: v=1;w=..;h=..;fps=..;codec=hevc\|h264` | what will be sent: at most 2560x1440 at 60/s, the TV's own shape |
+| `101`, `X-Visuals: v=1;w=..;h=..;fps=..;codec=hevc\|h264;words=1` | what will be sent: at most 2560x1440 at 60/s, the TV's own shape. `words=1`: this Mac draws the words of message 7 (#1109); an older one says nothing, and the TV shows them itself |
 | `400` | no upgrade, or an `X-Visuals` that is no offer |
 | `401` | missing or wrong key, as on every route |
 | `404` | a Mac app without visuals |
@@ -168,6 +168,7 @@ TV to Mac:
 | 4 key | begin again with a key picture |
 | 5 late | the TV's p95 from levels to picture in ms (2), every 2 s |
 | 6 pulse | how hard the beat hits (1; 0 to 255), right before the levels it belongs to. The picture comes a little nearer and brighter. An older app skips it |
+| 7 words | the line sung from now on (UTF-8, one line, at most 500 bytes); empty: none. At each change, and again after a reconnect. One that is longer, no UTF-8 or more than one line is left out; control characters are dropped |
 
 Mac to TV:
 
@@ -183,7 +184,10 @@ Mac to TV:
 - The Mac ends the session when the TV closes, after 3 s without a byte, on its battery, and when the switch or sharing
   is turned off; the context, the encoder, the textures and the awake hold are gone within a second. While it draws the
   Mac does not idle-sleep; its display may.
-- Neither side logs host, port, key or effect texts.
+- Words (#1109) are laid over the finished picture, large and without a box; they glow with the pulse of message 6. A new
+  line or an empty one makes the shown one come apart in 0.75 s, burnt into the effect that is shown; the new one begins 0.2 s after that, else both are unreadable.
+- Neither side logs host, port, key, effect texts or words. Words are never stored either: they are held in memory only,
+  until later lines or the end of the session take their place.
 
 ## Not in this version
 

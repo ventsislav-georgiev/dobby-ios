@@ -24,7 +24,7 @@ enum VisualsWire {
 
         /// The header's value for what will be sent.
         func answer(_ codec: String) -> String {
-            "v=" + String(VisualsWire.version) + ";w=" + String(width) + ";h=" + String(height) + ";fps=" + String(fps) + ";codec=" + codec
+            "v=" + String(VisualsWire.version) + ";w=" + String(width) + ";h=" + String(height) + ";fps=" + String(fps) + ";codec=" + codec + ";words=1"
         }
     }
 
@@ -59,6 +59,7 @@ enum VisualsWire {
         case key
         case late(Int)
         case pulse(UInt8)
+        case words(String)
     }
 
     private static func number(_ data: Data) -> UInt32 { data.reduce(0) { $0 << 8 | UInt32($1) } }
@@ -107,6 +108,10 @@ enum VisualsWire {
         case 6:
             guard p.count == 1 else { throw Malformed() }
             return .pulse(p[p.startIndex])
+        case 7:
+            // #1109: one that is no line of text is left out, the connection stays
+            guard p.count <= 500, let line = String(data: p, encoding: .utf8), !line.contains(where: \.isNewline) else { return nil }
+            return .words(String(String.UnicodeScalarView(line.unicodeScalars.filter { $0.properties.generalCategory != .control })).trimmingCharacters(in: .whitespaces))
         default:
             return nil
         }
@@ -307,6 +312,7 @@ private final class VisualsSession {
         case .key: drawer.wantKey()
         case .late(let p95): pace(p95)
         case .pulse(let hard): drawer.pulse(Float(hard) / 255)
+        case .words(let line): drawer.words(line)
         }
     }
 
