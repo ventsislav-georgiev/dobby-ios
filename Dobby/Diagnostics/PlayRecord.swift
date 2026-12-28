@@ -30,6 +30,10 @@ final class PlayRecord {
     enum End: String { case ended, closed, error, stopped, killed, unresolved }
     enum Why: String { case start, seek, bytes, network }
     enum Link: String { case wifi, ethernet, other }
+    /// #1106: how far a start came: KSPlayerState's names, the engine, and what FFmpeg has done with the file.
+    enum State: String { case initialized, preparing, readyToPlay, buffering, bufferFinished, paused, playedToTheEnd, error }
+    enum Engine: String { case system, ffmpeg }
+    enum Step: String { case opening, opened, probed }
 
     struct Env {
         /// Milliseconds that only go forward (AwakeClock).
@@ -61,6 +65,8 @@ final class PlayRecord {
     private var pausedMs: Int64 = 0     // before the first picture
     private var pausedSince: Int64?
     private var startLostNetwork = false
+    private var start: (state: State, engine: Engine, step: Step?)?
+    private let openedReceived: UInt32?
     private var wants = true, ready = false, ended = false, everReady = false, seeking = false
     private var lastPos: (pos: Int64, at: Int64)?
     private var wait: Wait?
@@ -84,6 +90,7 @@ final class PlayRecord {
         openedWall = env.wall()
         pressMs = openedMs
         savedMs = openedMs
+        openedReceived = env.received()
         look()
     }
 
@@ -123,6 +130,9 @@ final class PlayRecord {
         self.ended = ended
         update(posMs, now)
     }
+
+    /// #1106: where the player stands. Only a play that never got a picture tells of it.
+    func reached(_ state: State, engine: Engine, step: Step?) { start = (state, engine, step) }
 
     /// The viewer had the film opened again at its place (another quality): the wait is of their making, as a seek's.
     func reopened() { if pictureMs != nil { seek(env.now()) } }
@@ -185,6 +195,13 @@ final class PlayRecord {
         }
         if end != .unresolved { num("openedMs", openedMs - pressMs) }
         num("pictureMs", pictureMs ?? -1)
+        if pictureMs == nil, let start {
+            text("state", start.state.rawValue)
+            text("engine", start.engine.rawValue)
+            if let step = start.step { text("step", step.rawValue) }
+            // All apps together, as kbps.
+            if let before = openedReceived, let after = env.received() { num("receivedKb", Int64(after &- before) / 1024) }
+        }
         num("totalMs", now - pressMs)
         if startLostNetwork { f.append("\"startWithoutNetwork\":true") }
         num("waitCount", Int64(waitCount + (open > 0 ? 1 : 0)))
