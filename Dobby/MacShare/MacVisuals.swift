@@ -58,6 +58,7 @@ enum VisualsWire {
         case levels(UInt32, Data)
         case key
         case late(Int)
+        case pulse(UInt8)
     }
 
     private static func number(_ data: Data) -> UInt32 { data.reduce(0) { $0 << 8 | UInt32($1) } }
@@ -103,6 +104,9 @@ enum VisualsWire {
         case 5:
             guard p.count == 2 else { throw Malformed() }
             return .late(Int(number(p)))
+        case 6:
+            guard p.count == 1 else { throw Malformed() }
+            return .pulse(p[p.startIndex])
         default:
             return nil
         }
@@ -302,6 +306,7 @@ private final class VisualsSession {
             drawer.levels(levels, seq: seq, unsent: unsent + Int(tcp?.availableSendBuffer ?? 0))
         case .key: drawer.wantKey()
         case .late(let p95): pace(p95)
+        case .pulse(let hard): drawer.pulse(Float(hard) / 255)
         }
     }
 

@@ -64,8 +64,8 @@ enum MacVisualsCheck {
     }
 
     static func messagesAreCutFromTheBytes() {
-        let bytes = texture("a.png", Data([9, 8])) + effect(7, "text", blend: 1.5) + framed(77, Data(count: 3)) + levels(3) + framed(4, Data()) + framed(5, Data([1, 2]))
-        let want: [VisualsWire.Message] = [.texture("a.png", Data([9, 8])), .effect(7, 1.5, Data("text".utf8)), .levels(3, Data(repeating: 150, count: 32)), .key, .late(258)]
+        let bytes = texture("a.png", Data([9, 8])) + effect(7, "text", blend: 1.5) + framed(77, Data(count: 3)) + levels(3) + framed(4, Data()) + framed(5, Data([1, 2])) + framed(6, Data([200]))
+        let want: [VisualsWire.Message] = [.texture("a.png", Data([9, 8])), .effect(7, 1.5, Data("text".utf8)), .levels(3, Data(repeating: 150, count: 32)), .key, .late(258), .pulse(200)]
         for step in [1, 7, bytes.count] {
             var reader = VisualsWire.Reader(), got: [VisualsWire.Message] = [], at = 0
             while at < bytes.count {
@@ -85,7 +85,7 @@ enum MacVisualsCheck {
         check(throwsOn(Data([3]) + be(8 << 20 + 1)), "a payload over 8 MB is refused before it is there")
         check(throwsOn(Data([99, 255, 255, 255, 255])), "an unknown type over 8 MB too")
         check(!throwsOn(Data([1]) + be(8 << 20)), "8 MB is taken")
-        for (what, bad) in [("levels one byte short", framed(3, Data(count: 43))), ("levels one byte long", framed(3, Data(count: 45))), ("late of one byte", framed(5, Data([1]))),
+        for (what, bad) in [("levels one byte short", framed(3, Data(count: 43))), ("levels one byte long", framed(3, Data(count: 45))), ("late of one byte", framed(5, Data([1]))), ("a pulse of two bytes", framed(6, Data([1, 2]))),
                             ("an effect without text", framed(2, Data(count: 8))), ("a blend that is no number", effect(1, "x", blend: .nan)), ("a blend below nothing", effect(1, "x", blend: -1)),
                             ("a blend without end", effect(1, "x", blend: .infinity)), ("an effect over 1 MB", framed(2, Data(count: 8 + 1 << 20 + 1))), ("an empty texture", framed(1, Data())),
                             ("a name longer than its message", framed(1, Data([200, 65, 66]))), ("a name of nothing", framed(1, Data([0, 65]))), ("a name that is no text", framed(1, Data([2, 0xff, 0xfe, 1])))] {

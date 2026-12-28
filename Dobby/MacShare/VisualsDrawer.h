@@ -27,6 +27,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// them, and this picture is left out before it is encoded, so the video itself never breaks.
 - (void)levels:(NSData *)levels seq:(uint32_t)seq unsent:(NSInteger)unsent;
 - (void)wantKey;
+/// How hard the beat hits in the next picture, 0 to 1: it comes a little nearer and brighter.
+- (void)pulse:(float)hard;
 - (void)setBitrate:(int)bitrate;
 /// Pictures left out because the TV had not taken the ones before.
 @property (readonly) NSInteger leftOut;

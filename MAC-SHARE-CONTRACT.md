@@ -167,6 +167,7 @@ TV to Mac:
 | 3 levels | seq (4), the TV's clock in ns (8), 32 loudness bytes. Once per refresh; each asks for one picture. Never sound, nothing about the song |
 | 4 key | begin again with a key picture |
 | 5 late | the TV's p95 from levels to picture in ms (2), every 2 s |
+| 6 pulse | how hard the beat hits (1; 0 to 255), right before the levels it belongs to. The picture comes a little nearer and brighter. An older app skips it |
 
 Mac to TV:
 

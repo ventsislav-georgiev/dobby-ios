@@ -28,17 +28,17 @@ struct Planes {
     struct Target { GLuint tex[2], fbo[2]; };
     int w, h; CGLContextObj ctx; GLuint prog, vao; std::map<IOSurfaceID, Target> known;
     Planes(int w, int h, CGLContextObj c) : w(w), h(h), ctx(c) {
-        prog = Limiter::program("#version 410 core\nin vec2 uv; out vec4 o; uniform sampler2D t; uniform int uvPlane;\n"
+        prog = Limiter::program("#version 410 core\nin vec2 uv; out vec4 o; uniform sampler2D t; uniform int uvPlane; uniform float pulse;\n"
             "float rnd(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453)-.5; }\n"
-            "void main(){ vec2 q=vec2(uv.x,1.-uv.y); vec3 c=clamp(texture(t,q).rgb,0.,1.);\n"
+            "void main(){ vec2 q=.5+(vec2(uv.x,1.-uv.y)-.5)*(1.-.05*pulse); vec3 c=clamp(texture(t,q).rgb,0.,1.);\n"
             " vec2 e=1./vec2(textureSize(t,0)); vec3 lo=c,hi=c,s=vec3(0.),far=vec3(0.);\n"
             " for(int i=0;i<8;i++){ float g=float(i)*.7854; vec2 d=vec2(cos(g),sin(g)); vec3 n=texture(t,q+d*1.5*e).rgb; lo=min(lo,n); hi=max(hi,n); s+=n; far+=texture(t,q+d*5.*e).rgb; }\n"
-            " vec3 r=(hi-lo)*.35+.004; c=clamp(c+.6*((c-s/8.)*1.1+(s-far)/8.*.6),lo-r,hi+r); c=clamp(c,0.,1.);\n"
+            " vec3 r=(hi-lo)*.35+.004; c=clamp(c+.6*((c-s/8.)*1.1+(s-far)/8.*.6),lo-r,hi+r); c=clamp(c*(1.+.18*pulse),0.,1.);\n"
             " float y=dot(c,vec3(.2126,.7152,.0722)); vec2 z=vec2((c.b-y)/1.8556,(c.r-y)/1.5748);\n"
             " vec2 v=uvPlane==1?128.+224.*z:vec2(16.+219.*y); v=floor(v+rnd(gl_FragCoord.xy)*.9+.5); o=vec4(v/255.,0.,1.); }");
         glGenVertexArrays(1, &vao);
     }
-    void run(GLuint src, CVPixelBufferRef to) {
+    void run(GLuint src, float pulse, CVPixelBufferRef to) {
         IOSurfaceRef s = CVPixelBufferGetIOSurface(to);
         if (!s) broken("surface");
         auto it = known.find(IOSurfaceGetID(s));
@@ -53,7 +53,7 @@ struct Planes {
             it = known.emplace(IOSurfaceGetID(s), t).first;
         }
         glDisable(GL_BLEND); glActiveTexture(GL_TEXTURE0); glBindSampler(0, 0); glBindTexture(GL_TEXTURE_2D, src); glUseProgram(prog); glBindVertexArray(vao);
-        glUniform1i(glGetUniformLocation(prog, "t"), 0);
+        glUniform1i(glGetUniformLocation(prog, "t"), 0); glUniform1f(glGetUniformLocation(prog, "pulse"), pulse);
         for (int i = 0; i < 2; i++) { glUniform1i(glGetUniformLocation(prog, "uvPlane"), i); glBindFramebuffer(GL_FRAMEBUFFER, it->second.fbo[i]); glViewport(0, 0, w >> i, h >> i); glDrawArrays(GL_TRIANGLES, 0, 3); }
         glUseProgram(0); glBindVertexArray(0); glBindTexture(GL_TEXTURE_2D, 0);
     }
@@ -119,7 +119,7 @@ struct Engine {
     std::thread _draw, _loader; BOOL _closed;
     // under _m
     std::mutex _m; std::condition_variable _news, _work;
-    bool _closing, _key, _fresh; uint32_t _seq; NSInteger _unsent; uint8_t _levels[BANDS];
+    bool _closing, _key, _fresh; uint32_t _seq; NSInteger _unsent; uint8_t _levels[BANDS]; float _pulse;
     struct Wanted { std::string text; uint32_t id; float blend; }; std::optional<Wanted> _next;
     bool _free, _ready; float _blend; // the engine aside may be loaded; it is loaded and waits to be shown
     int _on; // the engine shown: changed by the drawing thread under _m, and only while _ready
@@ -182,6 +182,8 @@ struct Engine {
 
 - (void)wantKey { std::lock_guard<std::mutex> l(_m); _key = true; }
 
+- (void)pulse:(float)hard { std::lock_guard<std::mutex> l(_m); _pulse = hard; }
+
 - (void)setBitrate:(int)bitrate {
     if (_bits.exchange(bitrate) == bitrate || !_encoder) return;
     VTCompressionSessionRef encoder = _encoder;
@@ -217,11 +219,11 @@ struct Engine {
     Hear hear; bool any = false, blending = false; int64_t last = ns(), blendFrom = 0; float blend = 0; int64_t count = 0;
     try {
         for (;;) @autoreleasepool {
-            uint8_t lv[BANDS]; uint32_t seq; bool key; int on;
+            uint8_t lv[BANDS]; uint32_t seq; bool key; int on; float pulse;
             {
                 std::unique_lock<std::mutex> l(_m); _news.wait(l, [&] { return _closing || _fresh; });
                 if (_closing) break;
-                _fresh = false; seq = _seq; memcpy(lv, _levels, BANDS);
+                _fresh = false; seq = _seq; pulse = _pulse; memcpy(lv, _levels, BANDS);
                 if (_ready) { _on ^= 1; _ready = false; blend = _blend; blending = any && blend > 0; blendFrom = ns(); any = true; if (!blending) { _free = true; _work.notify_all(); } }
                 // the blend is over, or a newer effect is wanted and needs the old one's place
                 else if (blending && (_next || (ns() - blendFrom) / 1e9 >= blend)) { blending = false; _free = true; _work.notify_all(); }
@@ -239,7 +241,7 @@ struct Engine {
                 CGLSetCurrentContext(_ctx);
                 GLuint tex = _engine[on].tex;
                 if (blending) { const float k = fminf(1, (float) ((now - blendFrom) / 1e9 / blend)); tex = _mix->run(_engine[on ^ 1].tex, tex, k * k * (3 - 2 * k)); }
-                _limit->run(tex); _planes->run(_limit->hist[_limit->cur], px); glFinish();
+                _limit->run(tex); _planes->run(_limit->hist[_limit->cur], pulse, px); glFinish();
             } catch (...) { CVPixelBufferRelease(px); throw; }
             [self encode:px at:CMTimeMake(count++, _fps) seq:seq effect:_engine[on].id key:key];
         }
