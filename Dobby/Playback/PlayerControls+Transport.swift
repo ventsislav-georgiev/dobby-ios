@@ -2,8 +2,8 @@ import Foundation
 import KSPlayer
 
 // E2 (#467) owns this file with ControlBar.swift: play/pause, keyboard and double-tap seek, the
-// 20 % jump, the seek pill's timer, bookmark. Android: togglePlay, triggerSeekBurst,
-// triggerJumpBurst, showSeekProgress, requestBookmark (PlaybackActivity.java).
+// 20 % jump, the seek pill's timer. Android: togglePlay, triggerSeekBurst,
+// triggerJumpBurst, showSeekProgress (PlaybackActivity.java).
 
 /// E2's transport state: the two bursts and whether the seek pill is up.
 struct TransportState {
@@ -67,14 +67,6 @@ extension PlayerControls {
             guard !Task.isCancelled else { return }
             self?.transport.pillShown = false
         }
-    }
-
-    /// B key and the bar's Bookmark tile, only when the payload allows bookmarks.
-    /// E8 implements PlaybackCoordinator.requestBookmark; the toast is Android's.
-    func bookmark() {
-        guard playback?.request?.allowBookmarks == true else { return }
-        playback?.requestBookmark()
-        flash(L("Bookmark @ \(Self.clock(position?.live ?? 0))"))
     }
 
     /// Android formatPosition: m:ss, or h:mm:ss from an hour.

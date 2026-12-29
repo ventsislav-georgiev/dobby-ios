@@ -323,7 +323,6 @@ final class PlayerControls: ObservableObject {
             if isFullscreen { toggleFullscreen() } else { playback?.stop() }
         case .char("?"): toggleShortcuts()
         case .char(","), .char("."), .char("/"): return subsDelayGlobalKey(key)   // SubsDelayPill.swift (E6)
-        case .char("b"): bookmark()
         case .char("s"): toggleSheet(.subtitles)
         case .char("a"): toggleSheet(.audio)
         case .char("d"): toggleSheet(.speed)

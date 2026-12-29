@@ -20,12 +20,11 @@ struct ControlBarState {
 }
 
 extension PlayerControls {
-    /// Android isControlEnabled: Bookmark only with allowBookmarks, Quality only with more than
-    /// one option (the YouTube-only quality list, owner ruling D5).
+    /// Android isControlEnabled: Quality only with more than one option (the YouTube-only quality
+    /// list, owner ruling D5).
     var barTiles: [BarTile] {
         BarTile.allCases.filter {
             switch $0 {
-            case .bookmark: return playback?.request?.allowBookmarks == true
             case .quality: return (playback?.qualityOptions.count ?? 0) > 1
             default: return true
             }
@@ -73,7 +72,6 @@ extension PlayerControls {
         case .subtitles: openSheet(.subtitles)
         case .subsDelay: openSubsDelay()
         case .audio: openSheet(.audio)
-        case .bookmark: bookmark()
         case .aspect: openSheet(.aspect)
         case .quality: openSheet(.quality)
         case .style: openSheet(.style)
@@ -309,7 +307,7 @@ extension PlayerView {
 /// A tile on the bar, in Android order (CONTROL_BUTTON_LABELS). No Up next: that is the
 /// SmartTube Pi queue, out of scope on Apple.
 enum BarTile: CaseIterable {
-    case play, subtitles, subsDelay, audio, bookmark, aspect, quality, style, more
+    case play, subtitles, subsDelay, audio, aspect, quality, style, more
 
     var glyph: String {
         switch self {
@@ -317,7 +315,6 @@ enum BarTile: CaseIterable {
         case .subtitles: return "CC"
         case .subsDelay: return "\u{23F1}\u{FE0E}"
         case .audio: return "\u{266A}"
-        case .bookmark: return "\u{2605}"
         case .aspect: return "\u{25A3}"
         case .quality: return "HQ"
         case .style: return "Aa"
@@ -334,7 +331,6 @@ enum BarTile: CaseIterable {
         case .subtitles: return L("Subtitles")
         case .subsDelay: return L("Subs delay")
         case .audio: return L("Audio")
-        case .bookmark: return L("Bookmark")
         case .aspect: return L("Aspect")
         case .quality: return L("Quality")
         case .style: return L("Style")

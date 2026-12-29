@@ -137,57 +137,6 @@
         }
       }
     },
-    "B — Add bookmark at current position": {
-      "extractionState": "manual",
-      "localizations": {
-        "bg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "B — Отметка на текущата позиция"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "B — Add bookmark at current position"
-          }
-        }
-      }
-    },
-    "Bookmark": {
-      "extractionState": "manual",
-      "localizations": {
-        "bg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Отметка"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bookmark"
-          }
-        }
-      }
-    },
-    "Bookmark @ %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "bg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Отметка @ %@"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bookmark @ %@"
-          }
-        }
-      }
-    },
     "Close": {
       "extractionState": "manual",
       "localizations": {

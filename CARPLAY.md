@@ -39,7 +39,6 @@ Still on the table, all entitlement-free:
 | `MPNowPlayingInfoPropertyChapterNumber` / `ChapterCount` | "Chapter 4 of 27" for audiobooks |
 | `MPNowPlayingInfoPropertyPlaybackRate` + `changePlaybackRateCommand` | Speed control from the car |
 | `MPNowPlayingInfoPropertyIsLiveStream` | Correct UI for live YouTube |
-| `bookmarkCommand` | Head-unit button drops a Dobby bookmark |
 
 Ceiling: no browsing. You can only control what the phone already started.
 

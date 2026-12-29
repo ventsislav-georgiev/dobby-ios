@@ -416,18 +416,6 @@ final class PlaybackCoordinator: ObservableObject {
         bridge?.callJS("window.dobbyNativeRequestSubtitle && window.dobbyNativeRequestSubtitle(\(json));")
     }
 
-    /// Post {ref, positionMs} to the page's window.dobbyNativeBookmarkRequest (Android
-    /// requestBookmark :7268-7284); the page saves the bookmark against its active video. The
-    /// caller (PlayerControls.bookmark) already checked allowBookmarks and shows the toast.
-    func requestBookmark() {
-        guard let ref = activeRef else { return }
-        let live = player.playerLayer?.player.currentPlaybackTime ?? 0
-        let positionMs = live.isFinite && live > 0 ? Int(live * 1000) : lastPositionMs
-        guard let json = Self.json(["ref": ref, "positionMs": positionMs]) else { return }
-        bridge?.callJS("window.dobbyNativeBookmarkRequest && window.dobbyNativeBookmarkRequest(\(json));")
-        mark("bookmark ref=\(ref) positionMs=\(positionMs)")
-    }
-
     func setSubtitleOffset(ref: String, ms: Int) {
         player.subtitleModel.subtitleDelay = Double(ms) / 1000.0
     }
