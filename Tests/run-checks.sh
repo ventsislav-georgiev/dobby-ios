@@ -3985,7 +3985,7 @@ def fail(msg):
 EXPECTED = {
     "dobbyNativeDownloadProgress", "dobbyNativeAudioRoute", "dobbyNativeVoiceCommand",
     "dobbyNativeRequestSubtitle", "dobbyNativePlaybackEnded", "dobbyNativePlaybackProgress",
-    "dobbyNativeBookmarkRequest", "dobbyNativeSubtitleTracks", "dobbyNativeSubtitlePicked",
+    "dobbyNativeSubtitleTracks", "dobbyNativeSubtitlePicked",
     # #541: the native remote player's controls (RemoteButton.js), the one page callback outside dobbyNative*.
     "dobbyRemoteControl",
 }

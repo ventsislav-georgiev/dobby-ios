@@ -15,7 +15,7 @@ files and never edit someone else's. This page is the whole contract; the Androi
 | E5 style sheet + subtitle render | StyleSheet.swift, SubtitleOverlay.swift |
 | E6 subtitle delay pill | SubsDelayPill.swift, SubsDelayModel.swift (pure) |
 | E7 aspect | AspectSheet.swift, AspectModel.swift (pure) |
-| E8 coordinator + bridge | PlaybackCoordinator.swift (`requestBookmark()` is stubbed there) |
+| E8 coordinator + bridge | PlaybackCoordinator.swift |
 | E9 More menu, Pause on OK, shortcuts, Speed | MoreMenu.swift, ShortcutsOverlay.swift |
 | E10 pause info cards | PauseInfoCards.swift |
 | E11 loaders | PlayerLoaders.swift |
@@ -94,7 +94,7 @@ only ends the hold timer. Handlers the router calls:
 Bare picture: Space `togglePlay()`, left/right `seekKey(∓1)`, up/down `jumpKey(±1)`
 (Transport, E2), Return `okPress()` (show/hide the bar; calls `pauseOnOkIfEnabled()` first,
 E9) and arms the 550 ms hold that opens the shortcuts card, `?` shortcuts, `,` `.` `/`
-`subsDelayGlobalKey` (E6, return false to pass), b `bookmark()`, s/a/q/w/d the subtitles /
+`subsDelayGlobalKey` (E6, return false to pass), s/a/q/w/d the subtitles /
 audio / quality / aspect / speed sheets, f fullscreen, i info, Esc leaves fullscreen then closes
 the player. A click on the picture is `okPress()`, a double-click fullscreen.
 iOS: a tap on the picture is `okPress()`; a double tap on the middle third `togglePlay()`, on

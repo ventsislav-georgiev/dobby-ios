@@ -26,7 +26,6 @@ extension PlayerControls {
         "S — Subtitles   A — Audio   Q — Quality",
         "W — Aspect   D — Speed   I — Info",
         ", / . — Subtitle delay ±100 ms   / — Delay pill",
-        "B — Add bookmark at current position",
         "F / double-click — Fullscreen",
         "Esc — Back, leave fullscreen, exit playback",
     ]
