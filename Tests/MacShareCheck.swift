@@ -18,6 +18,7 @@ enum MacShareCheck {
             ("theListenerServesRangesOverLoopback", theListenerServesRangesOverLoopback),
             ("theListenerStreamsBigBodiesExactly", theListenerStreamsBigBodiesExactly),
             ("announcePostsPortAndKeyWithTheLinkToken", announcePostsPortAndKeyWithTheLinkToken),
+            ("aSettledPairingIsAnnouncedAtOnceAndOnce", aSettledPairingIsAnnouncedAtOnceAndOnce),
         ]
         let only = Set(CommandLine.arguments.dropFirst())
         for (name, run) in checks where only.isEmpty || only.contains(name) {
@@ -319,6 +320,28 @@ enum MacShareCheck {
         }
         _ = done.wait(timeout: .now() + 15)
         return status
+    }
+
+    /// #1146: what MacShareHost asks at a change of the list and right after a pairing; `paired` is forget and due.
+    static func aSettledPairingIsAnnouncedAtOnceAndOnce() {
+        let other = String(repeating: "c", count: 64)
+        var told = MacShareTold(), saved: [String: String] = [:]
+        func due(_ tvs: [String]) -> [String] { told.due(tvs) { saved[$0] }.map { $0.tv + " " + $0.token.prefix(1) } }
+        check(due(["TV", "Attic"]).isEmpty, "a TV that is not paired hears nothing")
+        saved["TV"] = token
+        told.forget("TV")
+        check(due(["TV", "Attic"]) == ["TV a"], "paired: told now, and only that TV")
+        check(due(["TV", "Attic"]).isEmpty, "the list changes at the same moment: not told twice")
+        saved["TV"] = other
+        check(!told.replaced("TV", token), "the answer to the last announce counts")
+        told.forget("TV")
+        check(due(["TV"]) == ["TV c"] && told.replaced("TV", token) && !told.replaced("TV", other), "paired anew: told again, and the answer to the old token says nothing")
+        saved["Attic"] = token
+        told.forget("Attic")
+        check(due(["TV"]).isEmpty && due(["TV", "Attic"]) == ["Attic a"], "a TV the browser has not seen yet is told when it has")
+        check(due([]).isEmpty && !told.replaced("TV", other) && due(["TV"]) == ["TV c"], "gone and back: told again")
+        told.forget("TV")
+        check(due(["TV"]) == ["TV c"], "an announce without an answer: again at the next change")
     }
 
     static func announcePostsPortAndKeyWithTheLinkToken() {
