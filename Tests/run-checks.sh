@@ -5050,6 +5050,11 @@ pmac = sheet.rfind("\n    #if os(macOS)\n", 0, sheet.index("    private func pai
 if not mac or pmac < 0 or "#endif" in sheet[pmac + 15:sheet.index("    private func paired(")] \
         or sheet.index("@MainActor private func back()") > sheet.index("\n    #endif\n", pmac + 15):
     fail("searching, the share toggle, paired and back must sit inside #if os(macOS)")
+# (5) #1146: the TV hears of the share at once
+tells = "\n            #if os(macOS)\n            share.paired(tv.name)\n            #endif\n"
+if sheet.count("share.paired(") != 2 or sheet.count("page = TvLink.settle(answer, tv: tv.name, store: TvLink.store).flatMap { TvLink.url(at, token: $0) }" + tells) != 1 \
+        or sheet.count("page = TvLink.url(at, token: token, key: key)" + tells) != 1:
+    fail("both ways to pair tell the share host once the token is saved (#1146)")
 print("PASS: on macOS a pairing or a paired TV lands on the paired screen (name, sharing line and toggle, "
       "Pair another TV) and the TV page opens only from Search on the TV; iOS opens the page directly (#734)")
 TVLINKPAIREDPY
@@ -5260,11 +5265,6 @@ if moved_body.count("guard let was = path, was != now else { return }\n        a
 if host.count("    func paired(_ tv: String) {\n        announced.forget(tv)\n        announce(browser.tvs)\n    }\n") != 1 \
         or host.count("guard !self.announced.replaced(name, token) else { return }") != 1:
     fail741("paired() announces to that TV once more, and an answer to its old token says nothing (#1146)")
-linksheet = open("Dobby/TvLink/TvLinkSheet.swift").read()
-tells = "\n            #if os(macOS)\n            share.paired(tv.name)\n            #endif\n"
-if linksheet.count("share.paired(") != 2 or linksheet.count("page = TvLink.settle(answer, tv: tv.name, store: TvLink.store).flatMap { TvLink.url(at, token: $0) }" + tells) != 1 \
-        or linksheet.count("page = TvLink.url(at, token: token, key: key)" + tells) != 1:
-    fail741("both ways to pair tell the share host once the token is saved (#1146)")
 # (10) #1099: the visuals are macOS only and log nothing at all (host, port, key, effect texts); the drawer in
 # Objective-C++ neither, and it hands an effect to projectM as text, never as a file name. The iPhone app has no projectM.
 def fail1099(msg):
