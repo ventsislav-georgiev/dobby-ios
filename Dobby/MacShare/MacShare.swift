@@ -515,6 +515,27 @@ final class MacShareServer {
     }
 }
 
+/// Which TVs on the network heard the announce, and with which token. A token that could not be told is asked for again
+/// when the list of TVs changes, never by itself.
+struct MacShareTold {
+    private var tokens: [String: String] = [:]
+
+    /// The TVs to tell now, each counted as told at once: a second call for the same reason finds nothing.
+    mutating func due(_ tvs: [String], token: (String) -> String?) -> [(tv: String, token: String)] {
+        tokens = tokens.filter { tvs.contains($0.key) }
+        return tvs.compactMap { tv in
+            guard tokens[tv] == nil, let token = token(tv) else { return nil }
+            tokens[tv] = token
+            return (tv, token)
+        }
+    }
+
+    mutating func forget(_ tv: String) { tokens[tv] = nil }
+
+    /// #1146: the TV was paired anew while an announce with its old token was on the way: that answer says nothing now.
+    func replaced(_ tv: String, _ token: String) -> Bool { tokens[tv].map { $0 != token } ?? false }
+}
+
 /// The app side: the menu toggle, the server over Documents/Offline, and the announce to every TV
 /// that shows up on the network and has a saved link token. A key lives for one run of the server;
 /// a TV that shows up later (a TV advertises only while Dobby is in front) is announced to then.
@@ -535,7 +556,7 @@ final class MacShareHost: ObservableObject {
     private var share: (port: UInt16, service: String?)?
     private let browser = TvLinkBrowser()
     private var watch: AnyCancellable?
-    private var announced: Set<String> = []
+    private var announced = MacShareTold()
     private var network: NWPathMonitor?
     private var path: NWPath?
 
@@ -549,7 +570,7 @@ final class MacShareHost: ObservableObject {
         server?.stop()
         server = nil
         share = nil
-        announced = []
+        announced = MacShareTold()
         watch = nil
         browser.stop()
         network?.cancel()
@@ -565,7 +586,7 @@ final class MacShareHost: ObservableObject {
             DispatchQueue.main.async {
                 guard let self, let server, self.server === server else { return }
                 self.share = (port, service)
-                self.announced = []
+                self.announced = MacShareTold()
                 self.announce(self.browser.tvs)
             }
         }
@@ -584,22 +605,33 @@ final class MacShareHost: ObservableObject {
     private func moved(_ now: NWPath) {
         defer { path = now }
         guard let was = path, was != now else { return }
-        announced = []
+        announced = MacShareTold()
+        announce(browser.tvs)
+    }
+
+    /// #1146: a pairing settled (its token is saved): the TV hears of the share now, not when it shows up the next time. One that
+    /// this browser has not seen yet hears it when it has, and without a listener `ready` tells it.
+    func paired(_ tv: String) {
+        announced.forget(tv)
         announce(browser.tvs)
     }
 
     private func announce(_ tvs: [TvLinkBrowser.Tv]) {
-        announced.formIntersection(tvs.map(\.name))
         guard let share, let key = server?.key else { return }
-        for tv in tvs where !announced.contains(tv.name) {
-            guard case .token(let token, _) = TvLink.saved(TvLink.store.read(tv.name), key: TvLink.store.readKey(tv.name)) else { continue }
-            announced.insert(tv.name)
+        let due = announced.due(tvs.map(\.name)) { name in
+            guard case .token(let token, _) = TvLink.saved(TvLink.store.read(name), key: TvLink.store.readKey(name)) else { return nil }
+            return token
+        }
+        for (name, token) in due {
+            guard let tv = tvs.first(where: { $0.name == name }) else { continue }
             Task { @MainActor in
-                guard let at = await TvLink.resolve(tv.endpoint),
-                      let status = await MacShare.announce(at: at, token: token, port: share.port, key: key, service: share.service) else {
-                    self.announced.remove(tv.name); return
+                var status: Int?
+                if let at = await TvLink.resolve(tv.endpoint) {
+                    status = await MacShare.announce(at: at, token: token, port: share.port, key: key, service: share.service)
                 }
-                _ = TvLink.answered(status, tv: tv.name, store: TvLink.store)
+                guard !self.announced.replaced(name, token) else { return }
+                guard let status else { self.announced.forget(name); return }
+                _ = TvLink.answered(status, tv: name, store: TvLink.store)
             }
         }
     }

@@ -5248,14 +5248,23 @@ apply_body, moved_body = host[host.index("    private func apply() {"):host.inde
 for want in ["network?.cancel()\n        network = nil\n        path = nil\n        guard on else { return }",
              "network.pathUpdateHandler = { [weak self] now in self?.moved(now) }",
              "network.start(queue: .main)\n        self.network = network",
-             "self.share = (port, service)\n                self.announced = []\n                self.announce(self.browser.tvs)"]:
+             "self.share = (port, service)\n                self.announced = MacShareTold()\n                self.announce(self.browser.tvs)"]:
     if apply_body.count(want) != 1:
         fail741("apply() is missing %r" % want)
 if apply_body.index("guard on else { return }") > apply_body.index("let network = NWPathMonitor()"):
     fail741("the path monitor starts only while the share is on")
-if moved_body.count("guard let was = path, was != now else { return }\n        announced = []\n        announce(browser.tvs)") != 1 \
+if moved_body.count("guard let was = path, was != now else { return }\n        announced = MacShareTold()\n        announce(browser.tvs)") != 1 \
         or "defer { path = now }" not in moved_body or host.count("NWPathMonitor()") != 1:
     fail741("a changed path clears the announced set and announces to the current TVs again")
+# #1146: a code or a scan that paired the TV announces the share at once, after its token is saved; MacShareCheck runs who is told.
+if host.count("    func paired(_ tv: String) {\n        announced.forget(tv)\n        announce(browser.tvs)\n    }\n") != 1 \
+        or host.count("guard !self.announced.replaced(name, token) else { return }") != 1:
+    fail741("paired() announces to that TV once more, and an answer to its old token says nothing (#1146)")
+linksheet = open("Dobby/TvLink/TvLinkSheet.swift").read()
+tells = "\n            #if os(macOS)\n            share.paired(tv.name)\n            #endif\n"
+if linksheet.count("share.paired(") != 2 or linksheet.count("page = TvLink.settle(answer, tv: tv.name, store: TvLink.store).flatMap { TvLink.url(at, token: $0) }" + tells) != 1 \
+        or linksheet.count("page = TvLink.url(at, token: token, key: key)" + tells) != 1:
+    fail741("both ways to pair tell the share host once the token is saved (#1146)")
 # (10) #1099: the visuals are macOS only and log nothing at all (host, port, key, effect texts); the drawer in
 # Objective-C++ neither, and it hands an effect to projectM as text, never as a file name. The iPhone app has no projectM.
 def fail1099(msg):

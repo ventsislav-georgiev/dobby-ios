@@ -48,7 +48,9 @@ The TV:
   connection** (the body carries no address). One Mac entry per `service` (or per host when
   `service` is absent); a newer announce replaces the older one;
 - answers `200` with any body. Any other status is taken as "not stored"; the Mac does not retry
-  a non-401 answer until that TV disappears from DNS-SD and comes back.
+  a non-401 answer until that TV disappears from DNS-SD and comes back, or is paired again.
+
+A pairing that settles on the Mac (code or QR) is announced at once, without waiting for the TV to come back.
 
 The key is valid until the Mac's server restarts (app relaunch, toggle off and on), after which
 the Mac announces a new port and key. A TV older than this endpoint answers 404; the Mac ignores it.

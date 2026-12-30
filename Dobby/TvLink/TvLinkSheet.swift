@@ -223,6 +223,9 @@ struct TvLinkSheet: View {
         case .paired:
             note = nil
             page = TvLink.settle(answer, tv: tv.name, store: TvLink.store).flatMap { TvLink.url(at, token: $0) }
+            #if os(macOS)
+            share.paired(tv.name)
+            #endif
         case .wrongCode:
             note = "Wrong code. Check the TV and try again."
         case .closed:
@@ -261,6 +264,9 @@ struct TvLinkSheet: View {
             note = nil
             keyed = true
             page = TvLink.url(at, token: token, key: key)
+            #if os(macOS)
+            share.paired(tv.name)
+            #endif
         case .otherTv:
             note = "That QR code is from another TV."
         case .notALink:
