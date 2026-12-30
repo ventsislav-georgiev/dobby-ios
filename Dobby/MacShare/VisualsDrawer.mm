@@ -31,7 +31,7 @@ struct Planes {
     Planes(int w, int h, CGLContextObj c) : w(w), h(h), ctx(c) {
         prog = Limiter::program("#version 410 core\nin vec2 uv; out vec4 o; uniform sampler2D t; uniform int uvPlane; uniform float pulse;\n"
             "float rnd(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453)-.5; }\n"
-            "void main(){ vec2 q=.5+(vec2(uv.x,1.-uv.y)-.5)*(1.-.05*pulse); vec3 c=clamp(texture(t,q).rgb,0.,1.);\n"
+            "void main(){ vec2 q=.5+(vec2(uv.x,1.-uv.y)-.5)*(1.-.01*pulse); vec3 c=clamp(texture(t,q).rgb,0.,1.);\n"
             " vec2 e=1./vec2(textureSize(t,0)); vec3 lo=c,hi=c,s=vec3(0.),far=vec3(0.);\n"
             " for(int i=0;i<8;i++){ float g=float(i)*.7854; vec2 d=vec2(cos(g),sin(g)); vec3 n=texture(t,q+d*1.5*e).rgb; lo=min(lo,n); hi=max(hi,n); s+=n; far+=texture(t,q+d*5.*e).rgb; }\n"
             " vec3 r=(hi-lo)*.35+.004; c=clamp(c+.6*((c-s/8.)*1.1+(s-far)/8.*.6),lo-r,hi+r); c=clamp(c*(1.+.18*pulse),0.,1.);\n"
