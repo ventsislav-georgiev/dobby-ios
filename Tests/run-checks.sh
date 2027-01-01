@@ -235,7 +235,8 @@ SWIFTSTRIPWIRINGPY
 # #1078: the record of slow starts and buffering (PlayRecord), its files and its report (PlayLog), and the player's calls to it.
 OUTPR="$(mktemp -d)/play-record-check"
 xcrun swiftc -o "$OUTPR" Dobby/AppConfig.swift Dobby/Diagnostics/DiagReport.swift Dobby/Diagnostics/PlayRecord.swift \
-  Dobby/Diagnostics/PlayLog.swift Dobby/Playback/PlayNativePayload.swift Dobby/Playback/SkipSegments.swift Tests/PlayRecordCheck.swift
+  Dobby/Diagnostics/PlayLog.swift Dobby/Diagnostics/SpeedDay.swift Dobby/Diagnostics/SpeedLog.swift \
+  Dobby/Playback/PlayNativePayload.swift Dobby/Playback/SkipSegments.swift Tests/PlayRecordCheck.swift
 "$OUTPR"
 python3 - <<'PLAYWATCHWIRINGPY'
 import sys
@@ -268,6 +269,65 @@ if watch.count("NSLog(") != 1 or "NSLog(\"%@\", DiagReport.redact(PlayLog.line +
     sys.exit(1)
 print("PASS: the player feeds the record of each play, and a debug build sends none (#1078)")
 PLAYWATCHWIRINGPY
+
+# #1172: the speed numbers: the day's counts and names (against the page's own), their file and their way out after the plays,
+# and the presses the app handles itself. Then the page's part in a real WKWebView (macOS only).
+SPEED_JS="${DOBBY_PUBLIC_DIR:-$PWD/../dobby/Sources/DobbyServer/Public}/js"
+OUTSP="$(mktemp -d)/speed-check"
+xcrun swiftc -o "$OUTSP" Dobby/AppConfig.swift Dobby/Diagnostics/DiagReport.swift Dobby/Diagnostics/PlayLog.swift \
+  Dobby/Diagnostics/SpeedDay.swift Dobby/Diagnostics/SpeedLog.swift Dobby/Diagnostics/SpeedWatch.swift Tests/SpeedCheck.swift
+if [ -f "$SPEED_JS/00-speed.js" ]; then "$OUTSP" "$SPEED_JS"; else "$OUTSP"; fi
+if [ "$(uname -s)" = "Darwin" ] && [ -f "$SPEED_JS/00-speed.js" ]; then
+  OUTSPW="$(mktemp -d)/speed-webview-check"
+  xcrun swiftc -o "$OUTSPW" -framework WebKit -framework AppKit Dobby/AppConfig.swift Dobby/ServerAddresses.swift \
+    Dobby/Web/BridgeInjection.swift Tests/SpeedWebViewCheck.swift
+  "$OUTSPW" "$SPEED_JS"
+fi
+python3 - <<'SPEEDWIRINGPY'
+import sys
+sys.path.insert(0, "Tests")
+from swift_strip import strip_swift
+def swift(path): return strip_swift(open("Dobby/" + path).read(), path)
+controls, view, player, watch = (swift("Playback/" + p) for p in ["PlayerControls.swift", "PlayerView.swift", "PlaybackCoordinator.swift", "PlayWatch.swift"])
+bridge, inject, web, content = swift("Web/WebBridge.swift"), swift("Web/BridgeInjection.swift"), swift("Web/WebContainer.swift"), swift("ContentView.swift")
+display = swift("Diagnostics/SpeedDisplay.swift")
+for text, where, why in [
+    ("    func openSheet(_ s: Sheet) {\n        speed?.act(\"sheet:\\(s.rawValue)\")\n", controls, "a sheet"),
+    ("        speed?.act(\"sheet:keys\")\n        hide()\n        shortcutsOpen = true\n", controls, "the shortcuts, when they open"),
+    ("    func okPress() {\n        speed?.act(\"bar\")\n", controls, "the bar"),
+    ("    func openSubsDelay() { speed?.act(\"sheet:delay\");", swift("Playback/SubsDelayPill.swift"), "the subtitle delay"),
+    ("    func openMoreMenu() {\n        speed?.act(\"sheet:more\")\n", swift("Playback/MoreMenu.swift"), "More"),
+    ("    func skipNext() {\n        speed?.act(\"next\")", swift("Playback/SkipOverlay.swift"), "Next episode"),
+    ("    func togglePlay() {\n        speed?.act(\"pause\")\n", swift("Playback/PlayerControls+Transport.swift"), "pause"),
+    ("        guard activeRef != nil else { return }\n        plays.speed.act(\"close\")\n        emit(", player, "close, before the page is told"),
+    ("        let press = plays.speed.seek(), old = shownBuffer\n", player, "every seek of a press"),
+    ("self?.plays.speed.landed(press, finished)", player, "and its end"),
+    ("handled = speed.key(key.speedName, at: at, held: isRepeat, changes: controls.objectWillChange) { controls.keyDown(key, isRepeat: isRepeat) }", view, "each key through the router, once"),
+    ("isRepeat: e.isARepeat, at: e.timestamp * 1000)", view, "a Mac key's own time"),
+    ("            playback.plays.speed.tapped(at: event.timestamp * 1000)", view, "a click's own time"),
+    ("onTouch: { playback.plays.speed.tapped(at: $0) })", view, "a finger's own time"),
+    ("        defer { if !pictured, r.hasPicture { speed.opened(sincePress: r.pressToPictureMs) } }\n", watch, "the first picture of a play"),
+    ("UIApplication.didEnterBackgroundNotification) { $0.leave() }\n", watch, "on disk before the app is suspended"),
+    ("NSApplication.willTerminateNotification) { $0.leave() }\n", watch, "and before the Mac app quits"),
+    ("uploader: Self.uploader, speed: Self.speedEnv(", watch, "sent by the plays' own uploader, which a debug build has not"),
+    ("        case \"speed\":\n            if mainFrame { playback.plays.speedPage(payload) }", bridge, "from the app page only"),
+    ("        playback.plays.speed.pageDrawn = { [weak self] done in self?.pageDrawn(done) }\n", bridge, "the page answers"),
+    ("          window.dobbySpeed = function (json) {\n            post('speed', { items: String(json),", inject, "the page's way in"),
+    ("        playback.plays.speed.started(process: SpeedDisplay.processStart())", web, "the start"),
+    ("launching = false; playback.plays.speed.startShown() }", content, "its end: the first screen with content"),
+]:
+    if where.count(text) != 1:
+        sys.stderr.write("FAIL: %s: expected exactly one %r (#1172)\n" % (why, text))
+        sys.exit(1)
+touch = display[display.index("final class SpeedTouch"):]
+if "state = .began" in touch or "state = .recognized" in touch or "state = .ended" in touch or "cancelsTouchesInView = false" not in touch:
+    sys.stderr.write("FAIL: SpeedTouch must never recognize, or it takes touches from the player (#1172)\n")
+    sys.exit(1)
+if "            return event\n        }\n    " not in view:
+    sys.stderr.write("FAIL: the click monitor passes every click on (#1172)\n")
+    sys.exit(1)
+print("PASS: every act of the player tells the speed numbers where it is done, and no input is held (#1172)")
+SPEEDWIRINGPY
 
 # Compile-time property with no runtime observable: a debug seam's call site behaves the same
 # whether it is #if DEBUG-gated or unconditional until someone sets the variable on a shipped
@@ -2530,7 +2590,7 @@ need(web, "        coordinator.navigation.onPainted = painted",
 if web.index("coordinator.navigation.onPainted = painted") > web.index("coordinator.navigation.load(loadURL, in: webView)"):
     sys.stderr.write("FAIL: onPainted must be set before the shell load (#614)\n")
     sys.exit(1)
-need(content, "                WebContainer(url: origin) { launching = false }",
+need(content, "                WebContainer(url: origin) { launching = false; playback.plays.speed.startShown() }",
      "ContentView must lift its launch cover on the page's painted signal (#614)")
 need(content, "                    LaunchCover().transition(.opacity)",
      "ContentView must show the launch cover over the page until then (#614)")

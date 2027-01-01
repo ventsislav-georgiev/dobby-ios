@@ -76,6 +76,7 @@ struct WebContainer {
         if BridgeInjection.onDeviceSearch {
             PythonRuntime.warmUp { [weak webView] in BridgeInjection.withdrawOnDeviceSearch(from: webView) }
         }
+        playback.plays.speed.started(process: SpeedDisplay.processStart())   // #1172
         coordinator.navigation.onPainted = painted
         webView.navigationDelegate = coordinator.navigation
         webView.uiDelegate = coordinator

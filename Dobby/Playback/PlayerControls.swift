@@ -14,6 +14,20 @@ import AppKit
 enum OSDKey: Equatable {
     case left, right, up, down, ret, escape, space
     case char(Character)
+
+    /// #1172: its name in the speed numbers (SpeedDay.keys).
+    var speedName: String {
+        switch self {
+        case .left: return "left"
+        case .right: return "right"
+        case .up: return "up"
+        case .down: return "down"
+        case .ret: return "ok"
+        case .escape: return "back"
+        case .space: return "space"
+        case .char(let c): return [",": "comma", ".": "period", "/": "slash"][c] ?? "key"
+        }
+    }
 }
 
 /// OSD visibility, the layer stack, the key router and the state each component keeps.
@@ -28,6 +42,8 @@ final class PlayerControls: ObservableObject {
     }
 
     weak var playback: PlaybackCoordinator?
+    /// #1172: what a press does, told where it is done.
+    var speed: SpeedWatch? { playback?.plays.speed }
 
     init(playback: PlaybackCoordinator? = nil) { self.playback = playback }
 
@@ -171,6 +187,7 @@ final class PlayerControls: ObservableObject {
     // MARK: Layers: open / close
 
     func openSheet(_ s: Sheet) {
+        speed?.act("sheet:\(s.rawValue)")
         if s == .subtitles { subtitleSheetWillOpen() }   // E3: land on the playing subtitle's tab
         sheet = s
         focusIndex = sheetContent(s).rows.firstIndex { $0.selected } ?? 0
@@ -185,6 +202,7 @@ final class PlayerControls: ObservableObject {
     /// is undone, as on Android), then the card shows over the picture.
     func toggleShortcuts() {
         if shortcutsOpen { shortcutsOpen = false; scheduleHide(); return }
+        speed?.act("sheet:keys")
         hide()
         shortcutsOpen = true
     }
@@ -338,6 +356,7 @@ final class PlayerControls: ObservableObject {
     /// OK on the picture (Return on the bare picture or bar, a click on the picture): show or
     /// hide the bar, Android handleSelectPress. Pause on OK (MoreMenu.swift) pauses first.
     func okPress() {
+        speed?.act("bar")
         if visible { hide() } else { pauseOnOkIfEnabled(); wake() }
     }
 

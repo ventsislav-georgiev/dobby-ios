@@ -233,6 +233,10 @@ enum BridgeInjection {
               return '';
             }
           };
+          // #1172: js/00-speed.js measures the presses when this is there before it runs, and passes them as a JSON array.
+          window.dobbySpeed = function (json) {
+            post('speed', { items: String(json), skin: document.documentElement.getAttribute('data-skin') || 'simple' });
+          };
         \(coreFetchShim(piEnabled: false /* the #508 answer of piEnabled above */))
         \(diagnosticsShim(diagnostics))
           console.log('Dobby native bridge injected (canPlayNative=' + window.Dobby.canPlayNative + ')');
