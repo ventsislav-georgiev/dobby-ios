@@ -7,7 +7,7 @@ import KSPlayer
 // subtitle reattach). The fps correction is a time-dependent delay, rewritten every tick.
 
 extension PlayerControls {
-    func openSubsDelay() { syncSubsDelay(); subsDelayOpen = true; forceShow() }
+    func openSubsDelay() { speed?.act("sheet:delay"); syncSubsDelay(); subsDelayOpen = true; forceShow() }
 
     /// Called on every change of `subsDelay`: write the delay for the current position.
     /// `subsDelay.applied = d` below fires subsDelay's didSet, which calls back in here; with

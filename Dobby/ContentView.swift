@@ -12,7 +12,7 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             if let origin, BundledShell.root != nil {
-                WebContainer(url: origin) { launching = false }
+                WebContainer(url: origin) { launching = false; playback.plays.speed.startShown() }
                     .ignoresSafeArea()
                     .liveList(drawn: !launching) // #1088: the live DJ's playlist, a row under the page
                     .background(Color.black)

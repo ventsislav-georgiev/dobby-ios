@@ -23,6 +23,7 @@ final class WebBridge: NSObject {
     func attach(webView: WKWebView) {
         self.webView = webView
         playback.bridge = self
+        playback.plays.speed.pageDrawn = { [weak self] done in self?.pageDrawn(done) }
         playback.carRoute.onChange = { [weak self] isCar in self?.pushCarRoute(isCar) }
         // #541: the native remote player's controls, into the PWA's session (it returns false without one).
         playback.remote.send = { [weak self] button in
@@ -90,6 +91,15 @@ final class WebBridge: NSObject {
             NSLog("%@", "Dobby disc titles count=\(answer.titles.count)\(answer.error.map { " error=\($0)" } ?? "")")
             guard let js = DiscTitlesBridge.script(callback: name, answer: answer) else { return }
             await MainActor.run { self?.callJS(js) }
+        }
+    }
+
+    /// #1172: `done` once the page has drawn a frame after what it was last told. A page that draws none, or is gone, never answers.
+    @MainActor
+    private func pageDrawn(_ done: @escaping @MainActor () -> Void) {
+        webView?.callAsyncJavaScript("await new Promise(function (r) { requestAnimationFrame(function () { setTimeout(r, 0); }); }); return true;",
+                                     in: nil, in: .page) { result in
+            if case .success = result { MainActor.assumeIsolated(done) }
         }
     }
 
@@ -183,6 +193,8 @@ extension WebBridge: WKScriptMessageHandler {
             playback.play(req)
         case "playUnresolved":
             if mainFrame, let json = payload as? String { playback.plays.unresolved(json) }
+        case "speed":
+            if mainFrame { playback.plays.speedPage(payload) }   // #1172
         case "playDubPages":
             // #1066: from the app page only, and never beside the native player. What the page itself plays stops.
             guard mainFrame, playback.activeRef == nil, let request = (payload as? String).flatMap(DubPages.Request.init) else {

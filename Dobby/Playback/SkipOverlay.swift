@@ -52,6 +52,7 @@ extension PlayerControls {
 
     /// The Next episode button, or its countdown running out.
     func skipNext() {
+        speed?.act("next")   // the countdown running out is no press
         skip = SkipState()
         playback?.onFinish(error: nil, next: true)
     }

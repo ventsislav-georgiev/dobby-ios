@@ -142,6 +142,10 @@ final class PlayRecord {
 
     func duration(_ ms: Int64) { if ms > 0 { durationMs = ms } }
 
+    /// #1172: from the press on the page to the first picture; nil before it, or when the page told of no press.
+    var pressToPictureMs: Int64? { searchMs == nil ? nil : pictureMs }
+    var hasPicture: Bool { pictureMs != nil }
+
     /// Once a second while the player is up. True: write `json(.killed)` now, the play goes badly.
     func tick() -> Bool {
         let now = env.now()

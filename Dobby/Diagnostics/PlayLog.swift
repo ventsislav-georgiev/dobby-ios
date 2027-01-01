@@ -20,6 +20,8 @@ final class PlayLog {
 
     private let q = DispatchQueue(label: "dobby.plays", qos: .utility)
     private let dir: URL
+    /// #1172: the speed numbers, on the same queue and lane; they go when no bad play waits.
+    private let speed: SpeedLog?
     private let now: () -> Int64
     private let head: () -> [String]
     private let uploader: Uploader?
@@ -27,8 +29,9 @@ final class PlayLog {
     private var lastTry: Int64?
 
     /// `uploader` nil: this build sends nothing.
-    init(dir: URL, now: @escaping () -> Int64, head: @escaping () -> [String], uploader: Uploader?) {
+    init(dir: URL, now: @escaping () -> Int64, head: @escaping () -> [String], uploader: Uploader?, speed: SpeedLog.Env? = nil) {
         self.dir = dir
+        self.speed = speed.map { SpeedLog(dir: dir, env: $0) }
         self.now = now
         self.head = head
         self.uploader = uploader
@@ -67,7 +70,31 @@ final class PlayLog {
     }
 
     /// At the start of the app, and when it comes back to the front.
-    func send() { q.async { self.flush() } }
+    func send() {
+        q.async {
+            self.speed?.roll()
+            self.flush()
+        }
+    }
+
+    /// #1172: a press or another act of the app; written within SpeedLog.saveMs.
+    func speed(_ item: SpeedDay.Item) {
+        q.async {
+            guard let speed = self.speed, speed.add([item]) else { return }
+            self.q.asyncAfter(deadline: .now() + .milliseconds(SpeedLog.saveMs)) { speed.keep() }
+        }
+    }
+
+    /// #1172: the page's batch (js/00-speed.js).
+    func speed(page json: String, skin: String) {
+        q.async {
+            _ = self.speed?.add(SpeedDay.items(json), skin: skin)
+            self.speed?.keep()
+        }
+    }
+
+    /// Before the app is suspended or quits; one small write.
+    func keepSpeed() { q.sync { self.speed?.keep() } }
 
     /// Runs after everything asked for so far.
     func sync() { q.sync { } }
@@ -87,18 +114,23 @@ final class PlayLog {
     @discardableResult
     private func write(_ name: String, _ lines: [String]) -> Bool {
         do {
-            if !FileManager.default.fileExists(atPath: dir.path) {
-                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                var d = dir, v = URLResourceValues()
-                v.isExcludedFromBackup = true
-                try? d.setResourceValues(v)
-            }
-            try Data(lines.map { $0 + "\n" }.joined().utf8).write(to: url(name), options: .atomic)
+            try Self.write(lines, to: url(name))
             return true
         } catch {
             NSLog("%@", "Dobby: plays not kept: \((error as NSError).code)")   // the code only: the text has the path
             return false
         }
+    }
+
+    static func write(_ lines: [String], to file: URL) throws {
+        var dir = file.deletingLastPathComponent()
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var v = URLResourceValues()
+            v.isExcludedFromBackup = true
+            try? dir.setResourceValues(v)
+        }
+        try Data(lines.map { $0 + "\n" }.joined().utf8).write(to: file, options: .atomic)
     }
 
     @discardableResult
@@ -113,14 +145,37 @@ final class PlayLog {
     private func flush() {
         guard let uploader, !playing, !sending else { return }
         let lines = read(Self.file)
-        guard lines.contains(where: { $0.first == Self.unsent }) else { return }
+        guard lines.contains(where: { $0.first == Self.unsent }) else { return flushSpeed(uploader) }
         let at = now()
-        let wait = Self.waitMs(sent: sent(at), lastTry: lastTry, now: at)
+        let wait = Self.waitMs(sent: sent(at), lastTry: tried(at), now: at)
         guard wait == 0 else { return later(wait) }
         guard let gz = try? DiagReport.gzip(Data(Self.report(head: head(), lines: lines).utf8)) else { return }
         sending = true
         lastTry = at
         uploader(gz, DiagReport.hex32()) { status in self.q.async { self.answered(status, lines) } }
+    }
+
+    /// The last PUT, a speed report of an earlier run included.
+    private func tried(_ now: Int64) -> Int64? { [lastTry, speed?.lastSent].compactMap { $0 }.filter { $0 <= now }.max() }
+
+    /// #1172: the finished days of speed numbers, when no bad play waits. They take none of the plays' places an hour.
+    private func flushSpeed(_ uploader: Uploader) {
+        guard let speed, case let lines = speed.finished, !lines.isEmpty else { return }
+        let at = now()
+        let wait = Self.waitMs(sent: sent(at), lastTry: tried(at), now: at)
+        guard wait == 0 else { return later(wait) }
+        guard let gz = try? DiagReport.gzip(Data(SpeedLog.report(lines).utf8)) else { return }
+        sending = true
+        lastTry = at
+        uploader(gz, DiagReport.hex32()) { status in
+            self.q.async {
+                self.sending = false
+                NSLog("%@", "Dobby: speed report http=\(status)")
+                if DiagReport.sent(status) { speed.went(lines, at: at) }
+                // A bad play that ended meanwhile. Numbers that did not go wait for the next start or return.
+                if self.read(Self.file).contains(where: { $0.first == Self.unsent }) { self.flush() }
+            }
+        }
     }
 
     private func answered(_ status: Int, _ carried: [String]) {

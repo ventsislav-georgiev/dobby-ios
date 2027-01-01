@@ -9,6 +9,7 @@ extension PlayerControls {
     /// The bar's ⋯ tile (E2) calls this. Android openMoreMenu: focus the first row, hide the
     /// bar (it comes back on close, `onBarePicture`).
     func openMoreMenu() {
+        speed?.act("sheet:more")
         more.focus = 0
         more.restoreBar = visible
         moreOpen = true          // first, so hiding the bar below is not a return to the bare picture

@@ -13,6 +13,9 @@ import AppKit
 @MainActor
 final class PlayWatch {
     private let log: PlayLog
+    /// #1172: the speed numbers go the same way.
+    let speed: SpeedWatch
+    private let display = SpeedDisplay()
     private let clock = AwakeClock { Int64(ProcessInfo.processInfo.systemUptime * 1000) }
     private let network = NWPathMonitor()
     private var link: PlayRecord.Link? = .other   // until the monitor's first word
@@ -24,7 +27,10 @@ final class PlayWatch {
     private var engine: ObjectIdentifier?
 
     init() {
-        log = PlayLog(dir: Self.dir, now: Self.wall, head: Self.head, uploader: Self.uploader)
+        log = PlayLog(dir: Self.dir, now: Self.wall, head: Self.head, uploader: Self.uploader, speed: Self.speedEnv(hz: SpeedDisplay.hz))
+        speed = SpeedWatch(env: .init(now: SpeedDisplay.now, later: { work in DispatchQueue.main.async { MainActor.assumeIsolated(work) } },
+                                      frames: { [display] in display.run($0) }, add: { [log] in log.speed($0) }))
+        display.onFrame = { [speed] in speed.frame(at: $0, next: $1) }
         network.pathUpdateHandler = { [weak self] path in
             let now: PlayRecord.Link? = path.status != .satisfied ? nil : path.usesInterfaceType(.wifi) ? .wifi
                 : path.usesInterfaceType(.wiredEthernet) ? .ethernet : .other
@@ -36,9 +42,15 @@ final class PlayWatch {
         observe(.default, UIApplication.willEnterForegroundNotification) {
             $0.backSince = Self.wall()
             $0.log.send()
+            if $0.record == nil { $0.speed.returned() }   // else the player is on screen, not the page
         }
+        observe(.default, UIApplication.didEnterBackgroundNotification) { $0.leave() }
         #else
         observe(.default, NSApplication.willTerminateNotification) { $0.save(.closed, wait: true) }
+        observe(.default, NSApplication.willTerminateNotification) { $0.leave() }
+        observe(.default, NSApplication.didHideNotification) { $0.leave() }
+        observe(.default, NSApplication.willUnhideNotification) { if $0.record == nil { $0.speed.returned() } }
+        observe(.default, NSApplication.didBecomeActiveNotification) { $0.log.send() }   // it runs for days: a new one starts here
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification) { $0.backSince = Self.wall() }
         #endif
         log.send()   // what an earlier run could not send
@@ -48,6 +60,18 @@ final class PlayWatch {
         center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { if let self { then(self) } }
         }
+    }
+
+    /// #1172: the numbers are on disk before the app is suspended, hidden or quits.
+    private func leave() {
+        speed.left()
+        log.keepSpeed()
+    }
+
+    /// #1172: the page's finished presses, { items, skin } as BridgeInjection posts them.
+    func speedPage(_ payload: Any?) {
+        guard let p = payload as? [String: Any], let items = p["items"] as? String, items.utf8.count <= SpeedDay.maxChars else { return }
+        log.speed(page: items, skin: p["skin"] as? String ?? "")
     }
 
     // MARK: the play
@@ -102,6 +126,8 @@ final class PlayWatch {
     /// `state`: the new one inside KSPlayer's callback, where the layer still has the old.
     func sample(_ state: KSPlayerState? = nil) {
         guard let r = record, let layer = layer() else { return }
+        let pictured = r.hasPicture
+        defer { if !pictured, r.hasPicture { speed.opened(sincePress: r.pressToPictureMs) } }
         let p = layer.player, state = state ?? layer.state
         if state == .readyToPlay {
             opened = true
@@ -211,6 +237,27 @@ final class PlayWatch {
         return ["app \(version) (\(build))", "platform \(platform)", "device \(model)",
                 "os \(ProcessInfo.processInfo.operatingSystemVersionString)"]
     }
+
+    /// #1172: the line's own head, no more than the plays' report has.
+    private nonisolated static func speedEnv(hz: Int) -> SpeedLog.Env {
+        func part(_ c: Set<Calendar.Component>) -> DateComponents { Calendar(identifier: .gregorian).dateComponents(c, from: Date()) }
+        return SpeedLog.Env(
+            day: { let d = part([.year, .month, .day]); return String(format: "%04d-%02d-%02d", d.year ?? 0, d.month ?? 0, d.day ?? 0) },
+            clock: { let d = part([.hour, .minute]); return String(format: "%02d:%02d", d.hour ?? 0, d.minute ?? 0) },
+            lowMemory: SpeedDisplay.lowMemory,
+            head: { d in
+                d.app = Int(build) ?? 0
+                d.page = pageVersion
+                d.device = SpeedDay.device("Apple " + model)
+                d.sdk = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+                d.lane = platform
+                d.hz = hz
+            })
+    }
+
+    /// Read once, on PlayLog's queue.
+    private nonisolated static let pageVersion = BundledShell.root
+        .flatMap { try? String(contentsOf: $0.appendingPathComponent("index.html"), encoding: .utf8) }.map(SpeedDay.page(html:)) ?? ""
 
     private nonisolated static var dir: URL {
         (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory)

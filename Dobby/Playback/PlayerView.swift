@@ -42,6 +42,7 @@ struct PlayerView: View {
     static let log = Logger(subsystem: "eu.illegible.dobbyios", category: "playback")
     #if os(macOS)
     @State private var keyMonitor: Any?
+    @State private var clickMonitor: Any?
     #endif
 
     init(url: URL, time: ControllerTimeModel, subtitles: SubtitleModel, playback: PlaybackCoordinator) {
@@ -109,7 +110,7 @@ struct PlayerView: View {
             #if os(macOS)
             WindowAccessor { win in controls.attachWindow(win) }.allowsHitTesting(false)
             #else
-            HardwareKeys { key, up in send(key, up: up) }.allowsHitTesting(false)
+            HardwareKeys(onKey: { key, up, at in send(key, up: up, at: at) }, onTouch: { playback.plays.speed.tapped(at: $0) }).allowsHitTesting(false)
             #endif
         }
         .animation(.easeInOut(duration: 0.18), value: controls.visible)
@@ -281,20 +282,30 @@ struct PlayerView: View {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
             handleKey(event) ? nil : event   // swallow handled keys
         }
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { event in
+            playback.plays.speed.tapped(at: event.timestamp * 1000)   // #1172
+            return event
+        }
         #endif
     }
 
     private func removeInput() {
         #if os(macOS)
         if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
+        if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
         #endif
     }
 
     /// One key from any source (the Mac's NSEvent monitor, an iPad hardware keyboard, the iOS
     /// edge swipe) into the router. True = handled (the event is swallowed).
-    private func send(_ key: OSDKey, up: Bool, isRepeat: Bool = false) -> Bool {
+    private func send(_ key: OSDKey, up: Bool, isRepeat: Bool = false, at: Double = SpeedDisplay.now()) -> Bool {
         if up { return controls.keyUp(key) }
-        let handled = controls.keyDown(key, isRepeat: isRepeat)
+        let handled: Bool
+        if let speed = controls.speed, playback.discMenu == nil, !(key == .ret && isRepeat) {   // #1172: a disc draws its own menu
+            handled = speed.key(key.speedName, at: at, held: isRepeat, changes: controls.objectWillChange) { controls.keyDown(key, isRepeat: isRepeat) }
+        } else {
+            handled = controls.keyDown(key, isRepeat: isRepeat)
+        }
         if key == .space { isPlaying = controls.isPlaying }
         return handled
     }
@@ -305,7 +316,7 @@ struct PlayerView: View {
     private func handleKey(_ e: NSEvent) -> Bool {
         if !e.modifierFlags.intersection([.command, .control]).isEmpty { return false }
         guard let key = Self.osdKey(e) else { return false }
-        return send(key, up: e.type == .keyUp, isRepeat: e.isARepeat)
+        return send(key, up: e.type == .keyUp, isRepeat: e.isARepeat, at: e.timestamp * 1000)
     }
 
     /// Key codes are layout-independent; letters and punctuation map to the US key at that
@@ -336,13 +347,15 @@ struct PlayerView: View {
 /// Control chords and unmapped keys go up the responder chain untouched. UIKit delivers no
 /// auto-repeat presses here, so a held key acts once.
 private struct HardwareKeys: UIViewRepresentable {
-    let onKey: (OSDKey, _ up: Bool) -> Bool
+    let onKey: (OSDKey, _ up: Bool, _ at: Double) -> Bool
+    let onTouch: (Double) -> Void   // #1172: when a finger went up, in the whole window
 
-    func makeUIView(context: Context) -> KeyView { let v = KeyView(); v.onKey = onKey; return v }
+    func makeUIView(context: Context) -> KeyView { let v = KeyView(); v.onKey = onKey; v.touch = SpeedTouch(onTouch); return v }
     func updateUIView(_ v: KeyView, context: Context) { v.onKey = onKey }
 
     final class KeyView: UIView {
-        var onKey: ((OSDKey, Bool) -> Bool)?
+        var onKey: ((OSDKey, Bool, Double) -> Bool)?
+        var touch: SpeedTouch?
         private weak var previous: UIResponder?
         override var canBecomeFirstResponder: Bool { true }
 
@@ -352,10 +365,12 @@ private struct HardwareKeys: UIViewRepresentable {
             previous = UIResponder.dobbyCurrent
             becomeFirstResponder()
             wirePads(true)
+            if let touch { window?.addGestureRecognizer(touch) }
         }
 
         override func willMove(toWindow newWindow: UIWindow?) {
             if newWindow == nil { wirePads(false) }
+            if let touch { touch.view?.removeGestureRecognizer(touch) }
             if newWindow == nil, isFirstResponder { resignFirstResponder(); previous?.becomeFirstResponder() }
             super.willMove(toWindow: newWindow)
         }
@@ -412,22 +427,22 @@ private struct HardwareKeys: UIViewRepresentable {
             pad.dpad.valueChangedHandler = { [weak self] _, x, y in
                 guard let nav = DiscMenuInput.pad(x: x, y: y) else { return }
                 let key: OSDKey = nav == .up ? .up : nav == .down ? .down : nav == .left ? .left : .right
-                MainActor.assumeIsolated { _ = self?.onKey?(key, false) }
+                MainActor.assumeIsolated { _ = self?.onKey?(key, false, SpeedDisplay.now()) }
             }
             pad.buttonA.pressedChangedHandler = { [weak self] _, _, pressed in
-                MainActor.assumeIsolated { _ = self?.onKey?(.ret, !pressed) }
+                MainActor.assumeIsolated { _ = self?.onKey?(.ret, !pressed, SpeedDisplay.now()) }
             }
             pad.buttonB.pressedChangedHandler = { [weak self] _, _, pressed in
                 guard pressed else { return }
-                MainActor.assumeIsolated { _ = self?.onKey?(.escape, false) }
+                MainActor.assumeIsolated { _ = self?.onKey?(.escape, false, SpeedDisplay.now()) }
             }
         }
 
         private func handle(_ press: UIPress, up: Bool) -> Bool {
-            if press.key == nil, let key = Self.pressKey(press.type) { return onKey?(key, up) ?? false }
+            if press.key == nil, let key = Self.pressKey(press.type) { return onKey?(key, up, press.timestamp * 1000) ?? false }
             guard let k = press.key, k.modifierFlags.intersection([.command, .control]).isEmpty,
                   let key = Self.osdKey(k) else { return false }
-            return onKey?(key, up) ?? false
+            return onKey?(key, up, press.timestamp * 1000) ?? false
         }
 
         /// Same keys as PlayerView.osdKey on the Mac: US-layout position, "?" is Shift-slash.

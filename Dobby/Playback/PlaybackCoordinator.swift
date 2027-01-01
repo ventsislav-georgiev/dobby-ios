@@ -572,6 +572,7 @@ final class PlaybackCoordinator: ObservableObject {
     /// Web-initiated stop, or user closed the overlay. Reports a non-final position.
     func stop() {
         guard activeRef != nil else { return }
+        plays.speed.act("close")
         emit("dobbyNativePlaybackEnded", completed: false)
         clear()
     }
@@ -636,7 +637,10 @@ final class PlaybackCoordinator: ObservableObject {
         }
         let wasReadyToPlay = layer.player.isReadyToPlay
         let wasSeekable = layer.player.seekable
+        let press = plays.speed.seek(), old = shownBuffer
+        plays.speed.picture = { [weak self] in self?.pictureMoves(since: old) ?? false }
         layer.seek(time: seconds, autoPlay: layer.options.isSeekedAutoPlay) { [weak self] finished in
+            DispatchQueue.main.async { self?.plays.speed.landed(press, finished) }   // #1172
             guard let self, !finished else { return }
             let dropped = (wasReadyToPlay && !wasSeekable) || (!wasReadyToPlay && seconds == 0)
             if dropped {
@@ -644,6 +648,17 @@ final class PlaybackCoordinator: ObservableObject {
                 Self.log.info("seek dropped target=\(seconds, privacy: .public)s live=\(live, privacy: .public)s")
             }
         }
+    }
+
+    /// #1172: the FFmpeg engine's frame on screen.
+    private var shownBuffer: ObjectIdentifier? {
+        (player.playerLayer?.player as? KSMEPlayer)?.videoOutput?.pixelBuffer.map { ObjectIdentifier($0) }
+    }
+
+    /// #1172: after a seek: it plays again, and not with the frame from before it. AVPlayer does not tell its frames.
+    private func pictureMoves(since old: ObjectIdentifier?) -> Bool {
+        guard let layer = player.playerLayer, layer.state == .bufferFinished, layer.player.playbackState != .seeking else { return false }
+        return old == nil || shownBuffer != old
     }
 
     /// Swap the adaptive pair's video representation (audio stream unchanged):
