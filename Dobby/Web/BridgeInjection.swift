@@ -99,6 +99,17 @@ enum BridgeInjection {
     /// #1066: that lane also knows web players, so the page gets `window.Dobby.playDubPages` (DubPages).
     static var dubPages = false
 
+    /// #1250: the live channels this build can play, by the ids the page knows them by. Empty: the page gets no method and shows no TV.
+    static var liveChannels: [String] = []
+
+    /// The offered ids as the JS text of a JSON list; "" when there are none, and then the page gets none of the three calls.
+    /// tvChannels answers at once, before the page's first script; the answers of the other two come through dobbyTvNow,
+    /// dobbyTvFailed and dobbyTvClosed (WebBridge).
+    static func liveText(_ ids: [String]) -> String {
+        guard !ids.isEmpty, let list = try? JSONEncoder().encode(ids), let text = try? JSONEncoder().encode(String(decoding: list, as: UTF8.self)) else { return "''" }
+        return String(decoding: text, as: UTF8.self)
+    }
+
     /// #486: what openExternal may open: an https link with a host, posted by the app page's main frame (a sub-frame
     /// reaches the message handler too). nil refuses it. No host list: this repo names no server.
     static func externalURL(_ payload: Any?, mainFrame: Bool) -> URL? {
@@ -163,6 +174,9 @@ enum BridgeInjection {
             onDeviceDub: \(onDeviceDub ? "true" : "false"),
             // #1066: a dub on web players only, { pages, referrer, hint }: DubPages. No such method without players to open.
             playDubPages: \(dubPages ? "true" : "false") ? function (json) { post('playDubPages', String(json)); } : undefined,
+            tvChannels: \(liveChannels.isEmpty ? "false" : "true") ? function () { return \(liveText(liveChannels)); } : undefined,
+            tvPlay: \(liveChannels.isEmpty ? "false" : "true") ? function (id) { var root = document.documentElement; post('tvPlay', { id: String(id), language: root.lang, skin: root.getAttribute('data-skin') || '' }); } : undefined,
+            tvNow: \(liveChannels.isEmpty ? "false" : "true") ? function () { post('tvNow', {}); } : undefined,
             // Audio is routed to a car head unit. Pushed by the wrapper on every
             // route change (and once after 'ready'); read it, don't set it.
             isCarAudio: false,

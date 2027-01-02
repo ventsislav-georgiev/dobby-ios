@@ -1447,7 +1447,7 @@ if any(re.search(r"\.playback\s*=[^=]", s) for s in src.values()):
     fail("PlayerControls.playback is assigned after init again (the onAppear-set reference)")
 if "PreparingScreen(title: controls.playback?.request?.title" not in loaders:
     fail("the preparing screen no longer reads its title from the request")
-screen = loaders[loaders.index("private struct PreparingScreen"):loaders.index("private struct TraceLoader")]
+screen = loaders[loaders.index("struct PreparingScreen"):loaders.index("struct TraceLoader")]
 if screen.count("TraceLoader(color: accent)") != 1:
     fail("the preparing screen no longer runs the launch trace")
 print("PASS: PlayerControls holds the coordinator from PlayerView.init, so the preparing screen's title "
@@ -2483,6 +2483,53 @@ if [ "$(uname -s)" = "Darwin" ]; then
   "$OUT614"
 fi
 
+# #1250: live channels. The search, the refusals and the page's answers as pure Swift; the hidden page and the player's own requests
+# in WebKit and AVPlayer on a loopback site; the build script with and without the private checkout; and nothing of it in here.
+LIVE="$(mktemp -d)"
+livefail() { echo "FAIL: $1 (#1250)"; exit 1; }
+mkdir -p "$LIVE/app" "$LIVE/src/Tv"
+env -u DUB_SOURCE_DIR SRCROOT="$LIVE/app" bash scripts/copy-tv-source.sh > "$LIVE/log" 2>&1 || livefail "copy-tv-source.sh must not fail without a checkout"
+grep -q "^warning: copy-tv-source" "$LIVE/log" || livefail "a build without a checkout must say so"
+LIVESRC="Dobby/LiveTv/LiveStream.swift Dobby/LiveTv/LiveFind.swift Dobby/LiveTv/LiveProgramme.swift"
+xcrun swiftc -parse-as-library -o "$LIVE/a" $LIVESRC "$LIVE/app/Generated/TvLane.swift" Tests/LiveTvCheck.swift
+"$LIVE/a"
+xcrun swiftc -parse-as-library -o "$LIVE/b" $LIVESRC Dobby/LiveTv/LivePage.swift Dobby/LiveTv/LivePlayer.swift Dobby/Web/DubPages.swift \
+  Dobby/Playback/OSDStyle.swift "$LIVE/app/Generated/TvLane.swift" Tests/LiveTvWebViewCheck.swift
+"$LIVE/b"
+echo "// the private one" > "$LIVE/src/Tv/TvLane.swift"
+SRCROOT="$LIVE/app" DUB_SOURCE_DIR="$LIVE/src" bash scripts/copy-tv-source.sh > /dev/null
+cmp -s "$LIVE/src/Tv/TvLane.swift" "$LIVE/app/Generated/TvLane.swift" || livefail "with a checkout its file is built"
+touch -t 200001010000 "$LIVE/app/Generated/TvLane.swift"
+SRCROOT="$LIVE/app" DUB_SOURCE_DIR="$LIVE/src" bash scripts/copy-tv-source.sh > /dev/null
+[ "$(date -r "$LIVE/app/Generated/TvLane.swift" +%Y)" = 2000 ] || livefail "an unchanged file must not be written again"
+git check-ignore -q Generated/TvLane.swift || livefail "Generated/TvLane.swift must be ignored: this repo is public"
+PRIVATE="${DUB_SOURCE_DIR:-$PWD/../dobby/Sources/DobbyServer}/Tv/TvLane.swift"
+if [ -f "$PRIVATE" ]; then
+  # The real file answers the same callers as the stand-in, and none of its names or hosts is in a file of this repo.
+  xcrun swiftc -parse-as-library -typecheck $LIVESRC "$PRIVATE" Dobby/LiveTv/LivePage.swift Dobby/LiveTv/LivePlayer.swift Dobby/Web/DubPages.swift Dobby/Playback/OSDStyle.swift \
+    || livefail "the private file must fit the app"
+  { sed '/static let adverts/,/\]$/d' "$PRIVATE" | grep -oE 'https://[A-Za-z0-9.-]+' | sed -E 's#https://(www\.)?##'
+    grep -oE 'title: "[^"\\]{3,}"' "$PRIVATE" | sed -E 's/title: "(.*)"/\1/'; } | sort -u > "$LIVE/names"
+  [ "$(wc -l < "$LIVE/names")" -gt 9 ] || livefail "the private names were not read"
+  # -l and no line: the log of this check is public too.
+  if git ls-files -co --exclude-standard -z | xargs -0 grep -lwF -f "$LIVE/names" -- 2>/dev/null; then livefail "the files above name a channel of the private list"; fi
+fi
+python3 -I - <<'LIVEPY'
+import sys
+def fail(m): print("FAIL: " + m + " (#1250)"); sys.exit(1)
+play = open("Dobby/Playback/PlaybackCoordinator.swift").read()
+if "        dubPages.close()\n        liveTv.close()\n" not in play: fail("a play of the film player must close a live channel: the two would play at once")
+bridge = open("Dobby/Web/WebBridge.swift").read()
+case = bridge[bridge.index('case "tvPlay":'):bridge.index('case "tvNow":')]
+if "guard mainFrame," not in case or "guard playback.activeRef == nil," not in case or "pauseAllMediaPlayback" not in case:
+    fail("tvPlay must be the app page's own, refused beside a film, and stop the page's sound")
+if "guard mainFrame else" not in bridge[bridge.index('case "tvNow":'):bridge.index('case "attachSubtitle":')]: fail("tvNow must be the app page's own")
+if "LivePlayerView(model: playback.liveTv)" not in open("Dobby/ContentView.swift").read(): fail("ContentView must show LivePlayerView")
+if "TvLane.channels.filter { $0.printed || LivePage.canLook }" not in open("Dobby/Web/WebContainer.swift").read():
+    fail("only channels that this system can play may be offered")
+print("PASS: live channels are wired, built in when they are there, and named nowhere in here (#1250)")
+LIVEPY
+
 # #1066: a dub's web player page (DubPages): the page's request, the blocked addresses, and a real WKWebView on a loopback
 # site: no bridge, no window, no other host, nothing on the home network. macOS only, like the other WebView checks.
 if [ "$(uname -s)" = "Darwin" ]; then
@@ -3241,6 +3288,7 @@ from swift_strip import strip_swift
 from js_strip import strip_js
 
 MEMBERS_WITH_NO_PWA_CALLER = {
+    "tvNow": "#1250: this matcher does not see the call in the page TV file; its answer is dobbyTvNow",
     "version": "same — advertised, never read. Kept so a future PWA can gate on a wrapper age.",
     "isCarAudio": "written by the wrapper, not called: WebBridge.pushCarRoute assigns "
                   "window.Dobby.isCarAudio and the PWA is notified through the separate "

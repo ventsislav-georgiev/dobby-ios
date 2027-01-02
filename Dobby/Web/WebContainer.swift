@@ -43,6 +43,7 @@ struct WebContainer {
         BridgeInjection.onDeviceSearch = PythonRuntime.bundled
         BridgeInjection.onDeviceDub = OnDeviceLane.dub != nil
         BridgeInjection.dubPages = OnDeviceLane.dub?.hasPlayers == true
+        BridgeInjection.liveChannels = TvLane.channels.filter { $0.printed || LivePage.canLook }.map(\.id)
         let ucc = WKUserContentController()
         ucc.add(coordinator, name: AppConfig.bridgeName)
         ucc.addUserScript(BridgeInjection.userScript())

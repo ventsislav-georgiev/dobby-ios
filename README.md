@@ -30,6 +30,6 @@ TestFlight workflow refuse to build without it (`scripts/mac-release.sh` must
 have it exported too). A Debug build without it, on a device that stored no
 other origin, says so on screen instead of starting.
 
-The app shell, the Python tree and one lookup are copied from a private checkout
+The app shell, the Python tree, one lookup and the live channels are copied from a private checkout
 beside this one (`../dobby`) by build phases. Without it, or without the settings
 in `DOBBY_DUB_CONF` (`scripts/copy-dub-conf.sh`), the build passes and lacks them.
