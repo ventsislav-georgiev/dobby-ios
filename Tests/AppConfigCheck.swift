@@ -30,11 +30,11 @@ enum AppConfigCheck {
               "the query string survives the composition")
     }
 
-    /// #491: the default Pi address comes only from the build (DOBBY_PI_HOST in WKAppBoundDomains).
+    /// #491: the default Pi address comes only from the build (DOBBY_PI_HOST in DobbyOriginHost).
     static func piURL() {
-        check(AppConfig.piURL([]) == nil, "#491 piURL: no app-bound domain means no default address")
-        check(AppConfig.piURL([""]) == nil, "#491 piURL: DOBBY_PI_HOST unset (expanded empty) means no default address")
-        check(AppConfig.piURL(["pi.example.ts.net"])?.absoluteString == "https://pi.example.ts.net",
+        check(AppConfig.originHost == "", "#491 piURL: no DobbyOriginHost key means no host")
+        check(AppConfig.piURL("") == nil, "#491 piURL: DOBBY_PI_HOST unset (expanded empty) means no default address")
+        check(AppConfig.piURL("pi.example.ts.net")?.absoluteString == "https://pi.example.ts.net",
               "#491 piURL: an injected host becomes the https default")
     }
 

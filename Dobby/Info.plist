@@ -102,17 +102,11 @@
 	<integer>21600</integer>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
-	<!-- App-Bound Domains: opting in turns on Service Workers (and other
-	     privileged web APIs) inside WKWebView. Covers the host + subdomains.
-	     Only domains are accepted here, so a LAN address can't be listed — the
-	     opt-in is applied conditionally, see WebContainer.isAppBound.
-	     #491: DOBBY_PI_HOST (the Pi's https name) comes from the build
-	     environment, never this repo; AppConfig.serverURL reads it back.
-	     #508: the Pi is retired, but this name is still the ORIGIN the bundled
-	     shell and its data live under; it is never contacted. Never change it. -->
-	<key>WKAppBoundDomains</key>
-	<array>
-		<string>$(DOBBY_PI_HOST)</string>
-	</array>
+	<!-- The host the bundled shell and its data live under (#508); it is never contacted. Never change it.
+	     #491: DOBBY_PI_HOST comes from the build environment, never this repo; AppConfig reads it back.
+	     #1254: our own key, because WKAppBoundDomains here would stop every script of ours in another
+	     site's page on iOS (LivePage). Do not bring that key back. -->
+	<key>DobbyOriginHost</key>
+	<string>$(DOBBY_PI_HOST)</string>
 </dict>
 </plist>

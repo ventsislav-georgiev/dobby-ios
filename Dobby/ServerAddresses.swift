@@ -10,18 +10,16 @@ import Foundation
 enum ServerAddresses {
     private static let listKey = "dobby.serverAddresses"
     private static let lastGoodKey = "dobby.serverAddresses.lastGood"
-    /// #245: which addresses this platform can use. On iOS WebKit enforces WKAppBoundDomains
-    /// (Info.plist): on any other origin it ignores the injected bridge, refuses message handler
-    /// posts and never commits the Pi-less shell, so an address off that list is a blank or
-    /// bridge-less app. iOS therefore keeps only https on an app-bound host (http to that name
-    /// is refused by App Transport Security anyway). Loopback is exempt from the WebKit rule but
-    /// no Pi lives on a phone's loopback, so it is kept on the simulator only, where a dev
-    /// server on the Mac does. macOS does not enforce the list and keeps every address, as
-    /// Android does for the same shared list.
-    struct AppBound {
+    /// #245: which stored addresses can be the origin here. Until #1254 iOS builds were app-bound
+    /// (WKAppBoundDomains), so an iPhone only ever came up on https at the build's own host and its
+    /// data lives there. That key is gone, the rule stays: an address that WebKit refused then would
+    /// now load, and the page would come up on an empty store. Loopback is kept on the simulator
+    /// only, where a dev server on the Mac lives. macOS never had the limit and keeps every address,
+    /// as Android does for the same shared list.
+    struct OriginRule {
         let enforced: Bool
         let loopback: Bool
-        let domains: [String]
+        let domain: String
 
         #if os(iOS)
         static let enforcedHere = true
@@ -33,20 +31,16 @@ enum ServerAddresses {
         #else
         static let loopbackHere = false
         #endif
-        static let current = AppBound(enforced: enforcedHere, loopback: loopbackHere,
-                                      domains: Bundle.main.object(forInfoDictionaryKey: "WKAppBoundDomains") as? [String] ?? [])
+        static let current = OriginRule(enforced: enforcedHere, loopback: loopbackHere, domain: AppConfig.originHost)
         /// Every address, on every platform: for questions of identity (is this host the Pi),
         /// not of which address this device can load.
-        static let keepAll = AppBound(enforced: false, loopback: false, domains: [])
+        static let keepAll = OriginRule(enforced: false, loopback: false, domain: "")
 
-        /// True when `url`'s host is covered by `domains` (the entry matches the host or a
-        /// suffix of it). LAN IPs never are: WKAppBoundDomains only takes domains.
+        /// True when `url`'s host is `domain` or a name under it, as WebKit read the old list.
         func covers(_ url: URL) -> Bool {
-            guard let host = url.host?.lowercased() else { return false }
-            return domains.contains { domain in
-                let d = domain.lowercased()
-                return host == d || host.hasSuffix("." + d)
-            }
+            let d = domain.lowercased()
+            guard !d.isEmpty, let host = url.host?.lowercased() else { return false }
+            return host == d || host.hasSuffix("." + d)
         }
 
         func keeps(_ url: URL) -> Bool {
@@ -59,15 +53,15 @@ enum ServerAddresses {
 
     /// #508: the origin the bundled shell comes up on. The first candidate, the same pick every
     /// earlier build made for its Pi-less start (`continueOffline`), over keys nothing writes now.
-    static func origin(_ defaults: UserDefaults = .standard, rule: AppBound = .current) -> URL? {
+    static func origin(_ defaults: UserDefaults = .standard, rule: OriginRule = .current) -> URL? {
         candidates(defaults, rule: rule).first
     }
 
     /// Origin order: last known-good, then the configured list, then the baked default.
     /// #245: on iOS an entry the platform cannot use is skipped here, not cleared: a last
     /// known-good stored before the guard stays on disk (the bundled shell's origin when it is
-    /// app-bound), it just is never picked on an origin WebKit would cripple.
-    static func candidates(_ defaults: UserDefaults = .standard, rule: AppBound = .current) -> [URL] {
+    /// on the build's host), it just is not picked when it is elsewhere.
+    static func candidates(_ defaults: UserDefaults = .standard, rule: OriginRule = .current) -> [URL] {
         var out: [URL] = []
         append(&out, defaults.string(forKey: lastGoodKey))
         for stored in stored(defaults) { append(&out, stored.absoluteString) }
@@ -76,7 +70,7 @@ enum ServerAddresses {
     }
 
     /// The configured list alone, in the order the user set, unfiltered (#245: on iOS the
-    /// entries that are not app-bound are kept here and skipped by `candidates()`).
+    /// entries that are not on the build's host are kept here and skipped by `candidates()`).
     static func stored(_ defaults: UserDefaults = .standard) -> [URL] {
         var out: [URL] = []
         for raw in defaults.stringArray(forKey: listKey) ?? [] { append(&out, raw) }

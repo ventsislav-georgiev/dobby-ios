@@ -125,6 +125,13 @@ enum WebContentTerminationWebViewCheck {
         check(evaluate(webView, "return String(window.__shellBooted);") == "booted" && hash == route,
               "the shell loaded through ShellNavigation.load and the page set its route hash")
 
+        // #1254: the page with the bridge stays on its origin. iOS only asks this (run-checks.sh pins the call).
+        let to = { (u: String, main: Bool) in ShellNavigation.stays(URL(string: u), mainFrame: main, shell: origin) }
+        check(to("https://shell-origin.example/#title/tt0000001", true) && to("about:blank", true), "the page goes to its own origin")
+        check(!to("https://other.example/", true) && !to("http://shell-origin.example/", true)
+              && !to("https://a.shell-origin.example/", true) && !to("data:text/html,x", true), "the page goes nowhere else")
+        check(to("https://other.example/", false), "a frame in the page goes where it likes")
+
         // SIGKILL is what jetsam sends a WebContent process under memory pressure, and what a crash
         // amounts to. The private _killWebContentProcess was tried first and is no substitute: on
         // this host it leaves the process alive and never calls the delegate (#540).

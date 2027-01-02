@@ -83,6 +83,20 @@ final class ShellNavigation: NSObject, WKNavigationDelegate {
         return url
     }
 
+    /// #1254: the page itself goes nowhere but to the shell's origin: the bridge is offered to whatever document stands
+    /// there. On iOS WebKit refused it while the app was app-bound; macOS never did and stays as it was. Frames are free.
+    static func stays(_ url: URL?, mainFrame: Bool, shell: URL?) -> Bool {
+        guard mainFrame, let shell else { return true }
+        return url?.scheme == "about" || sameOrigin(url, as: shell) != nil
+    }
+
+    #if os(iOS)
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let ok = Self.stays(action.request.url, mainFrame: action.targetFrame?.isMainFrame == true, shell: shellURL)
+        decisionHandler(ok ? .allow : .cancel)
+    }
+    #endif
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard onPainted != nil, paintDeadline == nil else { return }
         paintDeadline = Date().addingTimeInterval(paintWait)

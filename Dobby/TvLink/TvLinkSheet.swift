@@ -8,8 +8,7 @@ import AVFoundation
 /// TV's own phone page in a bare web view. Every text here is a fixed string or the TV's service
 /// name; no address, port, token or code is ever shown or logged (guarded in run-checks.sh).
 /// A rotated token: the TV's page shows its own "pair again" status on a 401, and the next open's
-/// GET /v1/state probe drops the token and key items (TvLink.answered). No WKWebView hook can do more:
-/// with App-Bound Domains on, iOS turns off user scripts and message handlers on a LAN origin.
+/// GET /v1/state probe drops the token and key items (TvLink.answered).
 /// #248, iOS and macOS (#731: the Mac's own or Continuity camera): the pair step offers Scan QR
 /// code before the code, and the page of a code-only pairing offers it in the toolbar; a scan of
 /// the picked TV's QR keeps the token and the settings key and opens the page with both. The payload and the key are never shown or logged either.

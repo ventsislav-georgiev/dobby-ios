@@ -62,17 +62,6 @@ final class LivePage: NSObject, LiveFind.Page {
         find?.asked(url, referrer: "https://" + origin.host + (origin.port == 0 ? "" : ":\(origin.port)") + "/")
     }
 
-    /// Whether WebKit lets us read what a page asks for. On iOS an app whose Info.plist names WKAppBoundDomains (the app's own
-    /// page) may run no script in a page of any other domain: measured on iOS 26.5. The way round is private, so it is not taken:
-    /// such a build offers only the channels whose page names the stream in its text. Without that key it offers all.
-    static var canLook: Bool {
-        #if os(iOS)
-        (Bundle.main.object(forInfoDictionaryKey: "WKAppBoundDomains") as? [String] ?? []).isEmpty
-        #else
-        true
-        #endif
-    }
-
     /// The addresses of the lists that this frame's player asks for, once each.
     private static let script = """
     (function () {

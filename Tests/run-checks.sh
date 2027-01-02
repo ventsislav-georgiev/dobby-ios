@@ -1172,21 +1172,17 @@ PY
 # it needs AppKit and a host that can start a web content process.
 if [ "$(uname -s)" = "Darwin" ]; then
   OUT4="$(mktemp -d)/api-scheme-webview-check"
-  # Embed a minimal Info.plist carrying a WKAppBoundDomains entry the way the app
-  # ships one (Dobby/Info.plist, host injected at build time, #491; a placeholder here), so isAppBound(server) in the check evaluates true
-  # exactly as it does for the Mac app — App-Bound Domains is the one thing that
-  # changes what WebKit permits, and a check that ran with it off could be green
-  # while the app stayed broken (reviewer Mutant F).
+  # Embed a minimal Info.plist carrying the origin host the way the app ships it
+  # (Dobby/Info.plist, injected at build time, #491; a placeholder here), and no
+  # WKAppBoundDomains, as in the app (#1254): that key changes what WebKit permits.
   PLIST4="$(mktemp -d)/webview-check-info.plist"
   cat > "$PLIST4" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>WKAppBoundDomains</key>
-	<array>
-		<string>pi.example.ts.net</string>
-	</array>
+	<key>DobbyOriginHost</key>
+	<string>pi.example.ts.net</string>
 </dict>
 </plist>
 PLIST
@@ -2440,10 +2436,9 @@ print("PASS: every <img src> and ?v= asset the packed shell names is a shell fil
       "dropped, with an image MIME type, and BundledShell rewrites by file presence, not by prefix (#196)")
 SHELLIMAGESPY
 
-  # The measurement, not a proxy: a real WKWebView, a real dead app-bound origin, the
+  # The measurement, not a proxy: a real WKWebView, a real dead origin, the
   # shipped rewrite and the shipped handler. macOS only, same as ApiSchemeWebViewCheck —
-  # it needs AppKit and a host that can start a web content process. It reuses that
-  # check's embedded-Info.plist trick so App-Bound Domains is on exactly as in the app.
+  # it needs AppKit and a host that can start a web content process.
   if [ "$(uname -s)" = "Darwin" ]; then
     OUT8="$(mktemp -d)/bundled-shell-webview-check"
     xcrun swiftc -o "$OUT8" -framework WebKit -framework AppKit \
@@ -2525,8 +2520,12 @@ if "guard mainFrame," not in case or "guard playback.activeRef == nil," not in c
     fail("tvPlay must be the app page's own, refused beside a film, and stop the page's sound")
 if "guard mainFrame else" not in bridge[bridge.index('case "tvNow":'):bridge.index('case "attachSubtitle":')]: fail("tvNow must be the app page's own")
 if "LivePlayerView(model: playback.liveTv)" not in open("Dobby/ContentView.swift").read(): fail("ContentView must show LivePlayerView")
-if "TvLane.channels.filter { $0.printed || LivePage.canLook }" not in open("Dobby/Web/WebContainer.swift").read():
-    fail("only channels that this system can play may be offered")
+if "BridgeInjection.liveChannels = TvLane.channels.map(\\.id)" not in open("Dobby/Web/WebContainer.swift").read(): fail("every channel is offered on every Apple device")
+import plistlib
+if "WKAppBoundDomains" in plistlib.load(open("Dobby/Info.plist", "rb")): fail("WKAppBoundDomains is back: iOS then runs no script of ours in a broadcaster's page (#1254)")
+nav = open("Dobby/Web/ShellNavigation.swift").read()
+if "Self.stays(action.request.url, mainFrame: action.targetFrame?.isMainFrame == true, shell: shellURL)\n        decisionHandler(ok ? .allow : .cancel)" not in nav:
+    fail("on iOS the page with the bridge must stay on the shell's origin (#1254)")
 print("PASS: live channels are wired, built in when they are there, and named nowhere in here (#1250)")
 LIVEPY
 
@@ -5618,17 +5617,17 @@ done
 echo "PASS: mac-release.sh refuses a feed URL with an empty host, a non-https scheme or a non-.xml path (#517)"
 
 # #520: mac-release.sh must refuse an empty or non-bare DOBBY_PI_HOST before the build (a release without it
-# shows only the no-origin caption), and check the built app's WKAppBoundDomains is exactly that host.
+# shows only the no-origin caption), and check the built app's DobbyOriginHost is exactly that host.
 HOSTLINE='[[ ${DOBBY_PI_HOST:-} =~ ^[A-Za-z0-9.-]+$ ]] || die '
-BOUNDLINE='[ "$(plist WKAppBoundDomains:0)" = "$DOBBY_PI_HOST" ] && [ -z "$(plist WKAppBoundDomains:1)" ] || die '
+BOUNDLINE='[ "$(plist DobbyOriginHost)" = "$DOBBY_PI_HOST" ] || die '
 /usr/bin/grep -qF "$HOSTLINE" scripts/mac-release.sh || { echo "FAIL: mac-release.sh no longer requires a bare DOBBY_PI_HOST (#520)" >&2; exit 1; }
 /usr/bin/grep -qF 'export DOBBY_PI_HOST' scripts/mac-release.sh || { echo "FAIL: mac-release.sh no longer exports DOBBY_PI_HOST (#520)" >&2; exit 1; }
-/usr/bin/grep -qF "$BOUNDLINE" scripts/mac-release.sh || { echo "FAIL: mac-release.sh no longer checks the app's WKAppBoundDomains (#520)" >&2; exit 1; }
+/usr/bin/grep -qF "$BOUNDLINE" scripts/mac-release.sh || { echo "FAIL: mac-release.sh no longer checks the app's DobbyOriginHost (#520)" >&2; exit 1; }
 for h in '' 'https://h.example' 'h.example/x'; do
   [[ $h =~ ^[A-Za-z0-9.-]+$ ]] && { echo "FAIL: the mac-release.sh host check accepts '$h' (#520)" >&2; exit 1; }
 done
 [[ 'h.example' =~ ^[A-Za-z0-9.-]+$ ]] || { echo "FAIL: the mac-release.sh host check refuses a bare host (#520)" >&2; exit 1; }
-echo "PASS: mac-release.sh requires a bare DOBBY_PI_HOST and checks the app's WKAppBoundDomains is exactly it (#520)"
+echo "PASS: mac-release.sh requires a bare DOBBY_PI_HOST and checks the app's DobbyOriginHost is exactly it (#520)"
 
 # #695 Share to Dobby. YouTubeLinkCheck: every YouTube link form gives its 11-character id and
 # nothing else does; the app URL round-trips only a valid id.

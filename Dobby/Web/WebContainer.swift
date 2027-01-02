@@ -15,23 +15,9 @@ struct WebContainer {
         WebBridge(playback: playback, offline: offline)
     }
 
-    /// True when `url`'s host is covered by WKAppBoundDomains (the entry matches the
-    /// host or a suffix of it). LAN IPs never are — that list only takes domains.
-    /// #245: the one predicate, shared with ServerAddresses' iOS origin rule.
-    static func isAppBound(_ url: URL) -> Bool {
-        ServerAddresses.AppBound.current.covers(url)
-    }
-
     fileprivate func makeWebView(_ coordinator: WebBridge) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.mediaTypesRequiringUserActionForPlayback = []
-        // Opt into App-Bound Domains (see WKAppBoundDomains in Info.plist) so
-        // Service Workers are available in the WKWebView — without this,
-        // navigator.serviceWorker is undefined and the web hides offline download.
-        // WKAppBoundDomains is a static Info.plist list that cannot hold a
-        // user-configured LAN address, and opting in would block navigating to
-        // one, so the opt-in only applies when the resolved origin is listed.
-        config.limitsNavigationsToAppBoundDomains = WebContainer.isAppBound(url)
         #if os(iOS)
         config.allowsInlineMediaPlayback = true
         #endif
@@ -43,7 +29,7 @@ struct WebContainer {
         BridgeInjection.onDeviceSearch = PythonRuntime.bundled
         BridgeInjection.onDeviceDub = OnDeviceLane.dub != nil
         BridgeInjection.dubPages = OnDeviceLane.dub?.hasPlayers == true
-        BridgeInjection.liveChannels = TvLane.channels.filter { $0.printed || LivePage.canLook }.map(\.id)
+        BridgeInjection.liveChannels = TvLane.channels.map(\.id)
         let ucc = WKUserContentController()
         ucc.add(coordinator, name: AppConfig.bridgeName)
         ucc.addUserScript(BridgeInjection.userScript())

@@ -4,15 +4,16 @@ import Foundation
 enum AppConfig {
     /// Web app origin: the Pi's https name, once served over Tailscale.
     /// #491: the Pi's https name is not in this public repo. DOBBY_PI_HOST is expanded at
-    /// build time into Info.plist's WKAppBoundDomains (the one place iOS needs it), and the
-    /// default address is read back from there. Unset means no default.
+    /// build time into Info.plist's DobbyOriginHost, and the default address is read back from there.
+    /// Unset means no default.
     /// #508: the Pi is retired and this is never contacted; it is the origin the bundled shell's
     /// data lives under on a device that stored no other (ServerAddresses.origin()).
-    static let serverURL = piURL(Bundle.main.object(forInfoDictionaryKey: "WKAppBoundDomains") as? [String] ?? [])
+    static let serverURL = piURL(originHost)
+    static let originHost = Bundle.main.object(forInfoDictionaryKey: "DobbyOriginHost") as? String ?? ""
 
-    static func piURL(_ appBoundDomains: [String]) -> URL? {
-        guard let host = appBoundDomains.first?.trimmingCharacters(in: .whitespaces),
-              !host.isEmpty else { return nil }
+    static func piURL(_ originHost: String) -> URL? {
+        let host = originHost.trimmingCharacters(in: .whitespaces)
+        guard !host.isEmpty else { return nil }
         return URL(string: "https://" + host)
     }
 

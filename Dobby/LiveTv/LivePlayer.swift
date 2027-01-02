@@ -105,7 +105,6 @@ final class LivePlayer: ObservableObject {
         find?.stop()
         page = nil
         let find = LiveFind(channel, get: get, open: { [weak self] find in
-            guard LivePage.canLook else { return nil }
             let page = LivePage(channel.page, adverts: TvLane.adverts, find: find)
             self?.page = page
             return page

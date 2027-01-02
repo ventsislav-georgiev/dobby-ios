@@ -11,10 +11,10 @@ enum ServerAddressesCheck {
     static func main() {
         normalization()
         piOriginRule()
-        appBoundRule()
+        originRule()
         originFromStoredKeys()
-        appBoundPlatformPin()
-        piOriginIgnoresTheAppBoundFilter()
+        originRulePlatformPin()
+        piOriginIgnoresTheOriginRule()
         print("ServerAddressesCheck: all checks passed")
     }
 
@@ -53,43 +53,43 @@ enum ServerAddressesCheck {
         check(!ServerAddresses.isPiOrigin("https://cdn.example.net/x", candidates: []), "no candidates means nothing is the Pi")
     }
 
-    /// #245: the domains the app ships. #491: Dobby/Info.plist carries only the build setting
+    /// #245: the host the app ships. #491: Dobby/Info.plist carries only the build setting
     /// (the real host is injected at build time), so the check pins that and uses a placeholder.
-    static func shippedDomains() -> [String] {
+    static func shippedHost() -> String {
         guard let data = FileManager.default.contents(atPath: "Dobby/Info.plist"),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              plist["WKAppBoundDomains"] as? [String] == ["$(DOBBY_PI_HOST)"]
-        else { check(false, "#491 test setup: Dobby/Info.plist WKAppBoundDomains is exactly [$(DOBBY_PI_HOST)]"); return [] }
-        return [piHost.host!]
+              plist["DobbyOriginHost"] as? String == "$(DOBBY_PI_HOST)", plist["WKAppBoundDomains"] == nil
+        else { check(false, "#491 #1254 test setup: Dobby/Info.plist has DobbyOriginHost, exactly $(DOBBY_PI_HOST), and no WKAppBoundDomains"); return "" }
+        return piHost.host!
     }
 
     /// Stands in for the injected Pi name (piHost is nil here: no Info.plist).
     static let piHost = URL(string: "https://pi.example.ts.net")!
 
-    static let iOSDevice = ServerAddresses.AppBound(enforced: true, loopback: false, domains: shippedDomains())
-    static let iOSSimulator = ServerAddresses.AppBound(enforced: true, loopback: true, domains: shippedDomains())
-    static let unenforced = ServerAddresses.AppBound(enforced: false, loopback: false, domains: shippedDomains())
+    static let iOSDevice = ServerAddresses.OriginRule(enforced: true, loopback: false, domain: shippedHost())
+    static let iOSSimulator = ServerAddresses.OriginRule(enforced: true, loopback: true, domain: shippedHost())
+    static let unenforced = ServerAddresses.OriginRule(enforced: false, loopback: false, domain: shippedHost())
 
     /// The addresses the iOS guard must drop: an IP literal, a LAN name, a non-Tailscale https
-    /// name, http to the app-bound name, a look-alike that only starts with it, and loopback.
+    /// name, http to the origin-host name, a look-alike that only starts with it, and loopback.
     static var refused: [URL] {
         let host = piHost.host!
         return ["http://192.0.2.10:8080", "http://box.home.arpa:8080", "https://dobby.example.com",
                 "http://\(host)", "https://\(host).example.com", "http://127.0.0.1:8080"].map { URL(string: $0)! }
     }
 
-    static func appBoundRule() {
-        check(iOSDevice.keeps(piHost), "#245 appBoundRule: iOS keeps the baked https app-bound name")
+    static func originRule() {
+        check(iOSDevice.keeps(piHost), "#245 originRule: iOS keeps the baked https origin-host name")
         check(iOSDevice.keeps(URL(string: "https://" + piHost.host!.uppercased())!),
-              "#245 appBoundRule: iOS keeps the app-bound name in any case")
+              "#245 originRule: iOS keeps the origin-host name in any case")
         for url in refused {
-            check(!iOSDevice.keeps(url), "#245 appBoundRule: an iOS device drops \(url.absoluteString)")
+            check(!iOSDevice.keeps(url), "#245 originRule: an iOS device drops \(url.absoluteString)")
         }
         check(iOSSimulator.keeps(URL(string: "http://127.0.0.1:8080")!) && iOSSimulator.keeps(URL(string: "http://localhost:8080")!),
-              "#245 appBoundRule: the iOS simulator keeps loopback, where a dev server on the Mac lives")
-        check(!iOSSimulator.keeps(URL(string: "http://192.0.2.10:8080")!), "#245 appBoundRule: the simulator still drops an IP literal")
+              "#245 originRule: the iOS simulator keeps loopback, where a dev server on the Mac lives")
+        check(!iOSSimulator.keeps(URL(string: "http://192.0.2.10:8080")!), "#245 originRule: the simulator still drops an IP literal")
         for url in refused {
-            check(unenforced.keeps(url), "#245 appBoundRule: macOS keeps \(url.absoluteString)")
+            check(unenforced.keeps(url), "#245 originRule: macOS keeps \(url.absoluteString)")
         }
     }
 
@@ -107,13 +107,13 @@ enum ServerAddressesCheck {
         defaults.set(["192.0.2.10:8080", "https://dobby.example.com", "http://box.home.arpa:8080", good.absoluteString],
                      forKey: "dobby.serverAddresses")
         check(ServerAddresses.origin(defaults, rule: iOSDevice) == good,
-              "#508 origin: on iOS the first app-bound entry of the stored list")
+              "#508 origin: on iOS the first origin-host entry of the stored list")
         check(ServerAddresses.origin(defaults, rule: unenforced)?.absoluteString == "http://192.0.2.10:8080",
               "#508 origin: on macOS the first stored entry, LAN address included")
         // #245: a last known-good written before the iOS guard is skipped there, not cleared.
         defaults.set("http://192.0.2.10:8080", forKey: "dobby.serverAddresses.lastGood")
         check(ServerAddresses.candidates(defaults, rule: iOSDevice) == [good],
-              "#245 candidatesSkip: iOS never picks a non-app-bound lastGood or legacy entry, only the app-bound one")
+              "#245 candidatesSkip: iOS never picks a lastGood off the host or legacy entry, only the one on it")
         check(defaults.string(forKey: "dobby.serverAddresses.lastGood") == "http://192.0.2.10:8080",
               "#245 candidatesSkip: the stored lastGood is kept, not cleared")
         check(ServerAddresses.candidates(defaults, rule: unenforced).map(\.absoluteString)
@@ -126,13 +126,13 @@ enum ServerAddressesCheck {
 
     /// The platform switch itself: this check runs on macOS, where the guard must be off, and
     /// the iOS arm is textual (no iOS runtime here). Both arms pinned.
-    static func appBoundPlatformPin() {
-        check(!ServerAddresses.AppBound.current.enforced, "#245 platformPin: the guard is off on macOS")
-        check(!ServerAddresses.AppBound.current.loopback, "#245 platformPin: loopback is a simulator-only allowance")
+    static func originRulePlatformPin() {
+        check(!ServerAddresses.OriginRule.current.enforced, "#245 platformPin: the guard is off on macOS")
+        check(!ServerAddresses.OriginRule.current.loopback, "#245 platformPin: loopback is a simulator-only allowance")
         let src = (try? String(contentsOfFile: "Dobby/ServerAddresses.swift", encoding: .utf8)) ?? ""
         for arm in ["        #if os(iOS)\n        static let enforcedHere = true\n        #else\n        static let enforcedHere = false\n        #endif\n",
                     "        #if targetEnvironment(simulator)\n        static let loopbackHere = true\n        #else\n        static let loopbackHere = false\n        #endif\n",
-                    "        static let current = AppBound(enforced: enforcedHere, loopback: loopbackHere,\n"] {
+                    "        static let current = OriginRule(enforced: enforcedHere, loopback: loopbackHere, domain: AppConfig.originHost)\n"] {
             check(src.components(separatedBy: arm).count == 2, "#245 platformPin: ServerAddresses.swift carries \(arm.debugDescription) exactly once")
         }
     }
@@ -141,7 +141,7 @@ enum ServerAddressesCheck {
     /// is dropped from candidates() but must still count as the Pi, or the #217 Pi-off download
     /// refusal lets it through. The default argument is pinned textually: on this macOS host the
     /// filtered and unfiltered sets are equal, so only the text tells them apart.
-    static func piOriginIgnoresTheAppBoundFilter() {
+    static func piOriginIgnoresTheOriginRule() {
         let suite = "dobby.check.piOrigin.\(ProcessInfo.processInfo.processIdentifier)"
         guard let defaults = UserDefaults(suiteName: suite) else { check(false, "test defaults suite"); return }
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -155,7 +155,7 @@ enum ServerAddressesCheck {
             check(ServerAddresses.isPiOrigin(raw, candidates: all),
                   "#245 piOriginUnfiltered: with the iOS rule on, \(raw) is still the Pi")
         }
-        check(!ServerAddresses.AppBound.keepAll.enforced, "#245 piOriginUnfiltered: keepAll never filters")
+        check(!ServerAddresses.OriginRule.keepAll.enforced, "#245 piOriginUnfiltered: keepAll never filters")
         let src = (try? String(contentsOfFile: "Dobby/ServerAddresses.swift", encoding: .utf8)) ?? ""
         let decl = "    static func isPiOrigin(_ raw: String?, candidates: [URL] = candidates(rule: .keepAll)) -> Bool {\n"
         check(src.components(separatedBy: decl).count == 2,

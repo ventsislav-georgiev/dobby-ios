@@ -19,10 +19,9 @@ import WebKit
 //   4. The Content-Type the handler emits is one WebKit will run. Before #151
 //      everything fell through to `application/octet-stream`.
 //
-// The host is deliberately a name that does not resolve but IS covered by
-// WKAppBoundDomains: that is a genuinely dead network — the never-paired case — while
-// keeping the App-Bound Domains opt-in that Service Workers need, and it never touches
-// the real Pi. #150 found a `WKContentRuleList` block is HARSHER than a dead Pi (it
+// The host is deliberately a name that does not resolve: that is a genuinely dead
+// network — the never-paired case — and it never touches the real Pi. #150
+// found a `WKContentRuleList` block is HARSHER than a dead Pi (it
 // pre-empts service-worker interception entirely), so it is not used here.
 //
 // It also settles the question #151 carried as open: whether such a document can
@@ -32,8 +31,7 @@ import WebKit
 // macOS only — `run-checks.sh` skips it elsewhere, same as ApiSchemeWebViewCheck.
 @main
 enum BundledShellWebViewCheck {
-    /// Not a real host. A subdomain of the placeholder app-bound domain run-checks.sh
-    /// embeds, so `isAppBound` is true and nothing reaches the Pi.
+    /// Not a real host: nothing reaches the Pi.
     private static let origin = URL(string: "https://dead.pi.example.ts.net")!
 
     private static var failures = 0
@@ -41,15 +39,6 @@ enum BundledShellWebViewCheck {
     private static func check(_ condition: Bool, _ label: String) {
         print("\(condition ? "ok  " : "FAIL") \(label)")
         if !condition { failures += 1 }
-    }
-
-    /// Same predicate as WebContainer.isAppBound (duplicated for the same reason
-    /// ApiSchemeWebViewCheck duplicates it: WebContainer.swift pulls in SwiftUI).
-    private static func isAppBound(_ url: URL) -> Bool {
-        guard let host = url.host?.lowercased(),
-              let domains = Bundle.main.object(forInfoDictionaryKey: "WKAppBoundDomains") as? [String]
-        else { return false }
-        return domains.contains { host == $0.lowercased() || host.hasSuffix("." + $0.lowercased()) }
     }
 
     private static func pump(_ seconds: TimeInterval, _ ready: () -> Bool) {
@@ -111,9 +100,6 @@ enum BundledShellWebViewCheck {
         // secure before the first WKWebView on this pool exists.
         let config = WKWebViewConfiguration()
         config.applicationNameForUserAgent = AppConfig.userAgentSuffix
-        config.limitsNavigationsToAppBoundDomains = isAppBound(origin)
-        check(config.limitsNavigationsToAppBoundDomains,
-              "the dead host is still covered by WKAppBoundDomains, so Service Workers stay available")
         config.setURLSchemeHandler(OfflineSchemeHandler(shellRoot: shellRoot),
                                    forURLScheme: OfflineSchemeHandler.scheme)
         let secure = ApiSchemeHandler.registerAsSecureScheme(in: config, scheme: OfflineSchemeHandler.scheme)

@@ -250,8 +250,7 @@ final class ApiSchemeHandler: NSObject, WKURLSchemeHandler {
     /// from an https document — those were blocked outright before this call. It
     /// does not widen *read* access: the exact-origin ACAO gate below is what
     /// decides who may read the settings and credential lanes, and it is untouched
-    /// (a JSON body is not a valid classic script, and the Mac is app-bound, per
-    /// WebContainer.isAppBound).
+    /// (a JSON body is not a valid classic script).
     ///
     /// ponytail: SPI, guarded by `responds(to:)` and returning whether it took.
     /// `Tests/ApiSchemeWebViewCheck.swift` drives a real `WKWebView` from an https
@@ -910,8 +909,7 @@ final class ApiSchemeHandler: NSObject, WKURLSchemeHandler {
     /// The boundary is the WebView, NOT the page. The handler is registered on the
     /// `WKWebViewConfiguration`, so every document that WebView loads can issue
     /// `dobby-api:` requests — an iframe, an ad, any page it navigated to — and
-    /// navigation is not restricted (`limitsNavigationsToAppBoundDomains` is false
-    /// on the LAN path). So echoing the caller's `Origin`, or falling back to `*`,
+    /// navigation is restricted on iOS only (ShellNavigation.stays). So echoing the caller's `Origin`, or falling back to `*`,
     /// would hand the settings body — `imdbAuthToken` and the rest of #045 — to
     /// whichever document asked for it.
     ///

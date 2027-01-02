@@ -7,7 +7,7 @@ import Foundation
 // in index.html or a renamed stylesheet is caught here rather than on the phone.
 //
 // `Tests/BundledShellWebViewCheck.swift` is the other end of this: it puts the same two
-// halves behind a real WKWebView on a dead app-bound origin and measures that the
+// halves behind a real WKWebView on a dead origin and measures that the
 // rewritten script actually executes.
 @main
 enum BundledShellCheck {
