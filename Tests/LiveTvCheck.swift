@@ -95,7 +95,7 @@ actor Web {
             ("no answer", [:], "offline"), ("no list", [m: (200, "<html>")], "no-stream"),
         ]
         for (what, answers, want) in cases { let got = await result(m, answers); expect(got == want, "\(what): \(got), not \(want)") }
-        for no in ["http://cdn.example.test/a.m3u8", "https://192.168.1.4/a.m3u8", "https://0x7f.1/a.m3u8", "https://[::1]/a.m3u8", "https://nas/a.m3u8", "https://nas.local/a.m3u8", "https://cdn.example.test/a.mp4?x=.m3u8"] {
+        for no in ["http://cdn.example.test/a.m3u8", "https://10.0.0.4/a.m3u8", "https://0x7f.1/a.m3u8", "https://[::1]/a.m3u8", "https://nas/a.m3u8", "https://nas.local/a.m3u8", "https://cdn.example.test/a.mp4?x=.m3u8"] {
             expect(!LiveStream.isList(url(no)), "\(no) must not be asked for")
         }
         expect(LiveStream.isList(url("https://cdn.example.test/A.M3U8/x?y")), "a list by its path")
