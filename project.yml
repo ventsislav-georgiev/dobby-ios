@@ -44,6 +44,9 @@ targets:
       # #1065: written by scripts/copy-dub-source.sh in the build itself, so it need not exist at xcodegen.
       - path: Generated/DubAnswers.swift
         optional: true
+      # #1250: the same by scripts/copy-tv-source.sh.
+      - path: Generated/TvLane.swift
+        optional: true
       # #985: the notices of the code the app bundles (OpenJDK GPLv2 + Classpath Exception, libbluray and libudfread
       # LGPL, libffi), shipped as <App>.app/ThirdPartyNotices/*.txt. The app has no notices screen.
       - path: ThirdPartyNotices
@@ -148,6 +151,11 @@ targets:
         name: Copy the dub lookup
         basedOnDependencyAnalysis: false
         outputFiles: [$(SRCROOT)/Generated/DubAnswers.swift]
+      # #1250: the built-in live channels, from there too.
+      - path: scripts/copy-tv-source.sh
+        name: Copy the live channels
+        basedOnDependencyAnalysis: false
+        outputFiles: [$(SRCROOT)/Generated/TvLane.swift]
       - path: scripts/fix-bundle-ids.sh
         name: Fix framework bundle ids
       - path: scripts/deepen-macos-frameworks.sh

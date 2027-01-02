@@ -16,6 +16,7 @@ enum BridgeInjectionCheck {
             ("externalURLOpensOnlyHttpsFromTheMainFrame", externalURLOpensOnlyHttpsFromTheMainFrame),
             ("youTubeFetchesGoToTheCoreOnlyPiLess", youTubeFetchesGoToTheCoreOnlyPiLess),
             ("dubFlagFollowsTheLane", dubFlagFollowsTheLane),
+            ("liveChannelsAnswerAtOnceOrAreAbsent", liveChannelsAnswerAtOnceOrAreAbsent),
         ]
         let only = Set(CommandLine.arguments.dropFirst())
         for (name, run) in checks where only.isEmpty || only.contains(name) { run() }
@@ -86,6 +87,17 @@ enum BridgeInjectionCheck {
         }
         BridgeInjection.onDeviceDub = false
         BridgeInjection.dubPages = false
+    }
+
+    /// #1250: the page asks for the list before its first script ends, so the answer is there at once, as JSON text.
+    static func liveChannelsAnswerAtOnceOrAreAbsent() {
+        check(page("").0.evaluateScript("typeof window.Dobby.tvChannels + typeof window.Dobby.tvPlay")?.toString() == "undefinedundefined",
+              "#1250: an app without live channels must not offer them")
+        BridgeInjection.liveChannels = ["a1", "b\"2"]
+        let (ctx, thrown) = page("")
+        check(ctx.evaluateScript("JSON.parse(window.Dobby.tvChannels()).join('|')")?.toString() == "a1|b\"2" && thrown.all.isEmpty,
+              "#1250: tvChannels must answer the offered ids at once: \(thrown.all)")
+        BridgeInjection.liveChannels = []
     }
 
     final class Thrown { var all: [String] = [] }

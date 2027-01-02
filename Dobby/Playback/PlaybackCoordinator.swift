@@ -36,6 +36,9 @@ final class PlaybackCoordinator: ObservableObject {
     /// #1066: a dub's web players. Any play of our own closes them.
     let dubPages = DubPages()
 
+    /// #1250: a live channel. Any play of our own closes it.
+    let liveTv = LivePlayer()
+
     /// #1078: the record of slow starts and buffering.
     let plays = PlayWatch()
 
@@ -224,6 +227,7 @@ final class PlaybackCoordinator: ObservableObject {
     func play(_ req: PlayNativePayload) {
         watchDub(false)
         dubPages.close()
+        liveTv.close()
         discTask?.cancel()
         discTask = nil
         dropDisc()

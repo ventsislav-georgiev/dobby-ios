@@ -25,7 +25,7 @@ extension PlayerView {
 /// Black screen, the launch trace centred (#525: something always moves), the title bottom-left
 /// breathing 1 to 0.5 every 950 ms, the accent "STARTING NOW" kicker under it (Android px
 /// halved: 900 px title width, 64 px margins).
-private struct PreparingScreen: View {
+struct PreparingScreen: View {
     let title: String
     let accent: Color
 
@@ -59,7 +59,7 @@ private struct PreparingScreen: View {
 
 /// The launch trace (Android launch_trace.xml, #396/#445): 28 % of the D outline in the accent,
 /// one lap per 1.6 s, no D mark under it, in the launch loader's 120 pt frame (#444).
-private struct TraceLoader: View {
+struct TraceLoader: View {
     let color: Color
 
     /// launch_trace pathData "M29,23H49A31,31 0 0 1 49,85H29Z" in its 108 viewport, traced twice

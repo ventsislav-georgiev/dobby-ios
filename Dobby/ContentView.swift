@@ -37,6 +37,7 @@ struct ContentView: View {
             }
 
             DubPagesView(model: playback.dubPages) // #1066
+            LivePlayerView(model: playback.liveTv) // #1250
 
             #if os(iOS)
             // #541: the native remote player (this phone controls another device), over everything.

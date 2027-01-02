@@ -12,7 +12,7 @@ def key(lit):  # Swift interpolation -> the catalog's format specifier (shown is
     return re.sub(r"\\\((?:[^()]|\([^()]*\))*\)", "%@", lit)
 
 used = set()
-for f in [*(root / "Dobby/Playback").glob("*.swift"), *(root / "Dobby/TvLink").glob("LiveList*.swift")]:
+for f in [*(root / "Dobby/Playback").glob("*.swift"), *(root / "Dobby/TvLink").glob("LiveList*.swift"), *(root / "Dobby/LiveTv").glob("*.swift")]:
     src = f.read_text()
     used |= {key(m) for m in re.findall(r'\bL\("((?:[^"\\]|\\.|\\\([^)]*\))*)"\)', src)}
     if f.name == "ShortcutsOverlay.swift":

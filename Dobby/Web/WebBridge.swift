@@ -33,6 +33,13 @@ final class WebBridge: NSObject {
                 }
             }
         }
+        playback.liveTv.mark = { [weak playback] in playback?.markSelftest($0) }
+        playback.liveTv.onClose = { [weak self, weak webView] id, why in
+            #if os(macOS)
+            webView?.window?.makeFirstResponder(webView)
+            #endif
+            self?.callJS(why.map { LiveProgramme.script("dobbyTvFailed", id, $0.rawValue) } ?? LiveProgramme.script("dobbyTvClosed"))
+        }
         #if os(macOS)
         playback.dubPages.onClose = { [weak webView] in webView?.window?.makeFirstResponder(webView) }
         #endif
@@ -174,6 +181,9 @@ extension WebBridge: WKScriptMessageHandler {
                 guard let self else { return ack(false) }
                 self.pushVoiceCommand(command, ack: ack)
             }
+            #if DEBUG
+            LiveSelfTest.run(playback, web: webView)   // #1250, by the environment only
+            #endif
         case "downloadNativeOffline":
             if let json = payload as? String { offline.startDownload(json) }
         case "downloadNativeBook":
@@ -203,6 +213,27 @@ extension WebBridge: WKScriptMessageHandler {
             }
             webView?.pauseAllMediaPlayback(completionHandler: nil)
             playback.dubPages.open(request)
+        case "tvPlay":
+            // #1250: from the app page only, and never beside the native player. What the page itself plays stops.
+            guard mainFrame, let p = payload as? [String: Any], let id = p["id"] as? String else { return }
+            guard playback.activeRef == nil, let channel = TvLane.channels.first(where: { $0.id == id }), BridgeInjection.liveChannels.contains(id) else {
+                callJS(LiveProgramme.script("dobbyTvFailed", id, LiveFailure.none.rawValue))
+                return
+            }
+            webView?.pauseAllMediaPlayback(completionHandler: nil)
+            playback.dubPages.close()
+            PlayerLanguage.set(p["language"] as? String)
+            playback.liveTv.open(channel, language: p["language"] as? String, skin: p["skin"] as? String)
+        case "tvNow":
+            guard mainFrame else { return }
+            for channel in TvLane.channels where BridgeInjection.liveChannels.contains(channel.id) {
+                Task.detached(priority: .utility) { [weak self] in
+                    let wall = Date(), shows = await LiveProgramme.shared.shows(channel, at: wall)
+                    guard let json = LiveProgramme.json(channel.id, shows, at: wall) else { return }
+                    let js = LiveProgramme.script("dobbyTvNow", json)
+                    await MainActor.run { [weak self] in self?.callJS(js) }
+                }
+            }
         case "attachSubtitle":
             if let json = payload as? String { playback.attachSubtitle(json) }
         case "setSubtitleCatalog":

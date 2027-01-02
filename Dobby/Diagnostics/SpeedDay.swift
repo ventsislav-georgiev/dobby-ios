@@ -19,7 +19,7 @@ struct SpeedDay: Codable {
     /// One of the page's names is left out on purpose and counts as "other".
     private static let screens = names("""
         app player home settings help search video-player image-gallery imdb-list-modal title-actions rating-picker source-picker
-        trailer-picker book cache tv tv-channel movie-detail smarttube-channel-detail smarttube-channels smarttube-search smarttube-feed
+        trailer-picker book cache tv tv-channel tv-show tv-programme tv-football tv-own tv-search movie-detail smarttube-channel-detail smarttube-channels smarttube-search smarttube-feed
         smarttube titles years gallery library images dlg-list dlg-actions dlg-rating dlg-sources dlg-trailers detail st-channel
         st-channels st-search st-feed st-home browse book-library music offline person shortcuts resume error
         """)
