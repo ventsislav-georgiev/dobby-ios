@@ -5817,8 +5817,12 @@ for path in glob.glob("Dobby/**/*.swift", recursive=True):
     for token in ("statusBarHidden", "statusBar(hidden", "persistentSystemOverlays",
                   "prefersStatusBarHidden", "prefersHomeIndicatorAutoHidden", "toolbarVisibility"):
         everywhere[token] = everywhere.get(token, 0) + s.count(token)
-if everywhere["statusBarHidden"] != 1 or everywhere["persistentSystemOverlays"] != 1:
-    fail("only the player root may hide the status bar or the home indicator, or the page loses them too")
+# #1250: the live player's screen too, which is mounted only while a channel plays.
+live = strip_swift(open("Dobby/LiveTv/LivePlayerView.swift").read(), "LivePlayerView.swift")
+if everywhere["statusBarHidden"] != 2 or everywhere["persistentSystemOverlays"] != 2 or live.count(".statusBarHidden(true)\n        .persistentSystemOverlays(.hidden)\n") != 1:
+    fail("only the two players' roots may hide the status bar or the home indicator, or the page loses them too")
+if "        if model.channel != nil {\n            LiveScreen(model: model)" not in live or live.count("LiveScreen(") != 1:
+    fail("the live player's screen must be there only while a channel plays")
 if any(everywhere[t] for t in ("statusBar(hidden", "prefersStatusBarHidden", "prefersHomeIndicatorAutoHidden",
                                "toolbarVisibility")):
     fail("a second status bar or home indicator setting outside the player root")
